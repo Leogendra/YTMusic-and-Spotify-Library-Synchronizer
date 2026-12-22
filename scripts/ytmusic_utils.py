@@ -1,8 +1,6 @@
-from scripts.utils import normalize_track, search_title, same_track
+from scripts.utils import search_title, best_match
 from ytmusicapi import YTMusic
 import json
-
-SEARCH_RESULTS_CHECKED = 5
 
 
 
@@ -86,22 +84,21 @@ class YTMusicManager:
 
     def search(self, track):
         """
-        Returns (candidate, feedback token to add it) for the first matching result, None if no result matches
+        Returns (candidate, feedback token to add it) for the best matching result, None if no result matches
         """
         # search with the original values without annotations, normalize only to compare
         query = f"{search_title(track['title'])} {' '.join(track['artists'])}"
-        track_name, track_artists = normalize_track(track)
+        # the right song is often past the 5th result, all 20 come in the same request
         search_results = self.ytmusic.search(query, filter="songs")
 
-        for result in search_results[:SEARCH_RESULTS_CHECKED]:
+        results = []
+        for result in search_results:
+            # videos cannot be added to the library
             add_token = (result.get("feedbackTokens") or {}).get("add")
-            if not add_token:
-                continue
-            candidate = self._to_track(result)
-            if same_track(track_name, track_artists, *normalize_track(candidate)):
-                return candidate, add_token
+            if add_token:
+                results.append((self._to_track(result), add_token))
 
-        return None
+        return best_match(track, results)
 
 
     def add(self, feedback_tokens):

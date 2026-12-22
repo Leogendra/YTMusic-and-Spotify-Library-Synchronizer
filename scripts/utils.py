@@ -86,6 +86,29 @@ def same_track(title_a, artists_a, title_b, artists_b):
     return (title_score >= TITLE_THRESHOLD) and (artists_score >= ARTISTS_THRESHOLD)
 
 
+def best_match(track, results):
+    """
+    Returns the (candidate, add_ref) pair closest to the track among those same_track accepts, None if none
+    """
+    title, artists = normalize_track(track)
+    album = track.get("album") or ""
+    best, best_score = None, None
+
+    for candidate, add_ref in results:
+        candidate_title, candidate_artists = normalize_track(candidate)
+        if not same_track(title, artists, candidate_title, candidate_artists):
+            continue
+        # closest title first, the album breaks ties between a single and its album release
+        score = (
+            fuzz.token_sort_ratio(title, candidate_title, processor=default_process),
+            fuzz.ratio(album, candidate.get("album") or "", processor=default_process),
+        )
+        if (best_score is None) or (score > best_score):
+            best, best_score = (candidate, add_ref), score
+
+    return best
+
+
 def build_track_index(tracks):
     normalized = [normalize_track(track) for track in tracks]
     titles = [title for title, _ in normalized]

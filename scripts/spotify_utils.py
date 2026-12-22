@@ -1,4 +1,4 @@
-from scripts.utils import normalize_track, search_title, same_track
+from scripts.utils import search_title, best_match
 import urllib.parse
 import requests
 import base64
@@ -238,23 +238,21 @@ class SpotifyManager:
 
     def search(self, track):
         """
-        Returns (candidate, id to like) for the first matching result, None if no result matches
+        Returns (candidate, id to like) for the best matching result, None if no result matches
         """
         # search with the original values without annotations, normalize only to compare
         query = f"track:{search_title(track['title'])} artist:{track['artists'][0]}"
-        track_name, track_artists = normalize_track(track)
         url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit={SEARCH_RESULTS_CHECKED}"
 
         response = self.session.get(url)
         if (response.status_code != 200):
             raise self._api_error("Error while searching on Spotify", response)
 
-        for result in response.json().get("tracks", {}).get("items", []):
-            candidate = self._to_track(result)
-            if same_track(track_name, track_artists, *normalize_track(candidate)):
-                return candidate, candidate["id"]
-
-        return None
+        results = [
+            (self._to_track(result), result["id"])
+            for result in response.json().get("tracks", {}).get("items", [])
+        ]
+        return best_match(track, results)
 
 
     def add(self, track_ids):
