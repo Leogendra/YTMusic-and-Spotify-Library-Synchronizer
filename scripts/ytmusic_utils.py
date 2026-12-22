@@ -23,7 +23,7 @@ class YTMusicManager:
                 if (browser_token["Cookie"] != "YOUR_COOKIE") and (browser_token["Authorization"] != ""):
                     self.ytmusic = YTMusic(auth_file)
                     account_name = self._check_auth(auth_file)
-                    print(f"YTMusic token is still valid ({account_name}).")
+                    print(f"YTMusic token is valid ({account_name}).")
                     return
 
         except FileNotFoundError:

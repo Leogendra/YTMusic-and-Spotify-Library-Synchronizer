@@ -16,7 +16,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
 
 1. Obtain your Spotify API credentials by creating an application on the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard/applications).
 
-1. In your application settings, add `http://localhost:5500/callback` to your Redirect URIs (Settings > Edit > Redirect URIs).
+1. In your application settings, add `http://127.0.0.1:5500/callback` to your Redirect URIs (Settings > Edit > Redirect URIs).
 
 1. Set up the environment variables for Spotify by creating `.env` file in the root directory:
    ```env
@@ -31,7 +31,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
 
 1. Run the script `python main.py` again to connect to your Spotify account.
 
-1. An URL is generated. Open the URL in your browser, it should redirect you to another URL starting with `http://localhost:5500/callback?code=`. Copy the code after `?code=`, and paste it into the terminal. A refresh token is stored so the script can renew access automatically.
+1. An URL is generated. Open the URL in your browser, it should redirect you to another URL starting with `http://127.0.0.1:5500/callback?code=`. Copy the code after `?code=`, and paste it into the terminal. A refresh token is stored so the script can renew access automatically.
 
 1. You are now ready to use the synchronizer!
 

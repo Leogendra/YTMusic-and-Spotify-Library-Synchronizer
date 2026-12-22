@@ -12,6 +12,7 @@ TOKEN_PATH = "tokens/spotify_token.json"
 BOLD = "\033[1m"
 RED = "\033[91m"
 GREEN = "\033[92m"
+YELLOW = "\033[93m"
 RESET = "\033[0m"
 
 
@@ -24,6 +25,8 @@ class SpotifyManager:
         self.redirect_uri = redirect_uri
         self.token = None
         self.fetch_access_token()
+        account_name = self._check_auth()
+        print(f"Spotify token is valid ({account_name}).")
 
 
     def get_auth_url(self, scopes, code_challenge):
@@ -86,7 +89,6 @@ class SpotifyManager:
     def fetch_access_token(self):
         token_data = self._load_token_file()
         if self._is_token_valid(token_data):
-            print("Spotify token is still valid.")
             self.token = token_data["access_token"]
             return
 
@@ -96,6 +98,7 @@ class SpotifyManager:
 
         code_verifier, code_challenge = self._generate_pkce_pair()
         token_url = self.get_auth_url(SCOPE, code_challenge)
+        print(f"{YELLOW}Visit this link, allow access, then paste the URL you are redirected to (or its code= value):{RESET}")
         print(token_url)
         code = self._parse_auth_code(input("code="))
 
@@ -166,6 +169,33 @@ class SpotifyManager:
         return False
 
 
+    def _api_error(self, context, response):
+        try:
+            message = response.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            message = response.text.strip()
+
+        error = f"{context}: {response.status_code} {message}"
+        if response.status_code == 403:
+            # dev mode apps need a Premium owner and an allowlisted user
+            error += (
+                "\nThe Spotify account that owns the app in the Developer Dashboard needs an active Premium subscription,"
+                "\nand your account must be listed in the app's User Management."
+            )
+        return RuntimeError(error)
+
+
+    def _check_auth(self):
+        # a valid token can still be refused by the API, fail here rather than on the first sync call
+        response = requests.get(
+            "https://api.spotify.com/v1/me", headers={"Authorization": f"Bearer {self.token}"}
+        )
+        if response.status_code != 200:
+            raise self._api_error("Spotify API access refused", response)
+        user = response.json()
+        return user.get("display_name") or user.get("id")
+
+
     def get_liked_songs(self):
         url = "https://api.spotify.com/v1/me/tracks"
         headers = {"Authorization": f"Bearer {self.token}"}
@@ -189,8 +219,7 @@ class SpotifyManager:
                         })
                 url = data.get("next")
             else:
-                print(f"Error while fetching liked songs: {response.status_code}")
-                break
+                raise self._api_error("Error while fetching liked songs", response)
 
         return liked_songs
 
