@@ -65,6 +65,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
         - `error`: the search or the add failed, see `error`. It is searched again when the plan is resumed.
         - `skipped`: set by hand, never added.
         - `added`: done, never added again.
+    - `data/skipped.json`: Songs you set to `"skipped"`, by source platform and source song id, with title and artists. They are collected when a new plan replaces the old one (option **1**) and when the found songs are added. They are left out of every new plan from that platform, whatever the target. Entries are only added: to un-skip a song, delete its entry from this file. Setting it back to another status in a plan does not remove it.
 
 ---
 

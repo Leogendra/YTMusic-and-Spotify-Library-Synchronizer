@@ -76,9 +76,8 @@ if __name__ == "__main__":
             save_library(platform, tracks)
 
         for source, target in directions:
-            to_add = find_missing(libraries[source], libraries[target])
-            print(f"Found {len(to_add)} songs to add to {target}.")
-            plans[target] = create_plan(source, target, to_add)
+            plans[target] = create_plan(source, target, find_missing(libraries[source], libraries[target]))
+            print(f"Found {len(plans[target]['items'])} songs to add to {target}.")
 
     if (choice == "2"):
         for _, target in directions:

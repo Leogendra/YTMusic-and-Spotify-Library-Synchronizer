@@ -1,7 +1,10 @@
 from scripts.utils import write_json, read_json, now_iso
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
 
 PLAN_PATH = "data/plan_to_{}.json"
+# {source platform: {source track id: {"title", "artists"}}}, the user deletes an entry to un-skip it
+SKIPPED_PATH = "data/skipped.json"
 # searches only, the adds stay sequential to keep the oldest first order
 NB_WORKERS = 5
 RED = "\033[91m"
@@ -19,12 +22,43 @@ def plan_path(target):
     return PLAN_PATH.format(target)
 
 
+def read_skipped():
+    return read_json(SKIPPED_PATH) if os.path.exists(SKIPPED_PATH) else {}
+
+
+def harvest_skipped(plan):
+    """
+    Adds the skipped items of the plan to the skipped file, never removes an entry
+    """
+    skipped = read_skipped()
+    by_id = skipped.setdefault(plan["source"], {})
+    new = {
+        item["source"]["id"]: {"title": item["source"]["title"], "artists": item["source"]["artists"]}
+        for item in plan["items"]
+        if (item["status"] == "skipped") and (item["source"]["id"] not in by_id)
+    }
+    # no write when nothing is new, the file keeps the user's edits as they are
+    if new:
+        by_id.update(new)
+        write_json(SKIPPED_PATH, skipped)
+
+
 def create_plan(source, target, tracks):
+    """
+    Leaves out the tracks skipped in a previous plan, including the one this plan overwrites
+    """
+    if os.path.exists(plan_path(target)):
+        harvest_skipped(read_json(plan_path(target)))
+    skipped = read_skipped().get(source, {})
+    kept = [track for track in tracks if (track["id"] not in skipped)]
+    if (len(kept) < len(tracks)):
+        print(f"{len(tracks) - len(kept)} skipped songs left out, see {SKIPPED_PATH}.")
+
     return {
         "source": source,
         "target": target,
         "created_at": now_iso(),
-        "items": [{"source": track, "status": "pending"} for track in tracks],
+        "items": [{"source": track, "status": "pending"} for track in kept],
     }
 
 
@@ -79,6 +113,7 @@ def apply_plan(client, path, batch_size=50):
     """
     # read back from disk, the file may have been edited during the confirmation prompt
     plan = read_json(path)
+    harvest_skipped(plan)
     found = [item for item in plan["items"] if item["status"] == "found"]
     added = 0
 
