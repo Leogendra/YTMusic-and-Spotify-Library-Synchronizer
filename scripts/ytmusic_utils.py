@@ -1,5 +1,6 @@
 from scripts.utils import Track, search_title, best_match
 from ytmusicapi import YTMusic
+import threading
 import json
 
 
@@ -7,7 +8,9 @@ import json
 
 class YTMusicManager:
     def __init__(self, auth_file="tokens/browser.json"):
+        self.auth_file = auth_file
         self.ytmusic = None
+        self.local = threading.local()
         self.get_browser_auth(auth_file)
 
 
@@ -50,6 +53,14 @@ class YTMusicManager:
             ) from e
 
 
+    def _thread_ytmusic(self):
+        # a YTMusic instance is not thread-safe: its requests session has a cookie jar that responses update,
+        # and it rewrites the authorization header of a shared dict on every request
+        if not hasattr(self.local, "ytmusic"):
+            self.local.ytmusic = YTMusic(self.auth_file)
+        return self.local.ytmusic
+
+
     def _to_track(self, song: dict) -> Track:
         duration = song.get("duration_seconds")
         return {
@@ -89,7 +100,7 @@ class YTMusicManager:
         # search with the original values without annotations, normalize only to compare
         query = f"{search_title(track['title'])} {' '.join(track['artists'])}"
         # the right song is often past the 5th result, all 20 come in the same request
-        search_results = self.ytmusic.search(query, filter="songs")
+        search_results = self._thread_ytmusic().search(query, filter="songs")
 
         results = []
         for result in search_results:

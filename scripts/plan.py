@@ -1,6 +1,9 @@
 from scripts.utils import write_json, read_json, now_iso
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 PLAN_PATH = "data/plan_to_{}.json"
+# searches only, the adds stay sequential to keep the oldest first order
+NB_WORKERS = 5
 RED = "\033[91m"
 GREEN = "\033[92m"
 YELLOW = "\033[93m"
@@ -25,33 +28,48 @@ def create_plan(source, target, tracks):
     }
 
 
+def _search(client, track):
+    # runs in a worker thread, only the main thread touches the plan
+    try:
+        return client.search(track), None
+    except Exception as e:
+        return None, e
+
+
+def _set_result(item, match, error):
+    """
+    Updates the item status and returns the colored result to print
+    """
+    for key in ("candidate", "add_ref", "error"):
+        item.pop(key, None)
+
+    if (error is not None):
+        item.update(status="error", error=str(error))
+        return f"{YELLOW}Error: {error}{RESET}"
+    if match:
+        item["candidate"], item["add_ref"] = match
+        item["status"] = "found"
+        return f"{GREEN}Found!{RESET}"
+    item["status"] = "not_found"
+    return f"{RED}Not found{RESET}"
+
+
 def resolve_plan(plan, client, path):
     """
     Searches the pending and failed items on the target, the plan is saved even if interrupted
     """
     todo = [item for item in plan["items"] if item["status"] in ("pending", "error")]
+    executor = ThreadPoolExecutor(max_workers=NB_WORKERS)
     try:
-        for i, item in enumerate(todo):
+        futures = {executor.submit(_search, client, item["source"]): item for item in todo}
+        for done, future in enumerate(as_completed(futures), start=1):
+            item = futures[future]
+            result = _set_result(item, *future.result())
             track = item["source"]
-            print(f"[{plan['target']}] {i+1}/{len(todo)}: {track['title']} - {', '.join(track['artists'])}", end=" ", flush=True)
-            for key in ("candidate", "add_ref", "error"):
-                item.pop(key, None)
-
-            try:
-                match = client.search(track)
-            except Exception as e:
-                item.update(status="error", error=str(e))
-                print(f"{YELLOW}Error: {e}{RESET}")
-                continue
-
-            if match:
-                item["candidate"], item["add_ref"] = match
-                item["status"] = "found"
-                print(f"{GREEN}Found!{RESET}")
-            else:
-                item["status"] = "not_found"
-                print(f"{RED}Not found{RESET}")
+            print(f"[{plan['target']}] {done}/{len(todo)}: {track['title']} - {', '.join(track['artists'])} {result}", flush=True)
     finally:
+        # on Ctrl+C the queued searches are dropped, the running ones end in the background and are not saved
+        executor.shutdown(wait=False, cancel_futures=True)
         write_json(path, plan)
 
 
