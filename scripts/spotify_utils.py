@@ -25,7 +25,9 @@ class SpotifyManager:
         self.client_secret = client_secret
         self.redirect_uri = redirect_uri
         self.token = None
+        self.session = requests.Session()
         self.fetch_access_token()
+        self.session.headers["Authorization"] = f"Bearer {self.token}"
         account_name = self._check_auth()
         print(f"Spotify token is valid ({account_name}).")
 
@@ -188,9 +190,7 @@ class SpotifyManager:
 
     def _check_auth(self):
         # a valid token can still be refused by the API, fail here rather than on the first sync call
-        response = requests.get(
-            "https://api.spotify.com/v1/me", headers={"Authorization": f"Bearer {self.token}"}
-        )
+        response = self.session.get("https://api.spotify.com/v1/me")
         if response.status_code != 200:
             raise self._api_error("Spotify API access refused", response)
         user = response.json()
@@ -198,13 +198,13 @@ class SpotifyManager:
 
 
     def get_liked_songs(self):
-        url = "https://api.spotify.com/v1/me/tracks"
-        headers = {"Authorization": f"Bearer {self.token}"}
+        # default page size is 20, the "next" URL keeps the limit
+        url = "https://api.spotify.com/v1/me/tracks?limit=50"
         liked_songs = []
         seen = set()
 
         while url:
-            response = requests.get(url, headers=headers)
+            response = self.session.get(url)
             if response.status_code == 200:
                 data = response.json()
                 for song in data["items"]:
@@ -254,10 +254,9 @@ class SpotifyManager:
     def search_on_spotify(self, track_name, track_artists):
         query = f"track:{track_name} artist:{track_artists[0]}"
         url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit={SEARCH_RESULTS_CHECKED}"
-        headers = {"Authorization": f"Bearer {self.token}"}
 
         try:
-            response = requests.get(url, headers=headers)
+            response = self.session.get(url)
             if (response.status_code == 200):
                 results = response.json().get("tracks", {}).get("items", [])
                 for result in results:
@@ -275,14 +274,8 @@ class SpotifyManager:
 
 
     def like_songs_on_spotify(self, track_ids):
-        url = f"https://api.spotify.com/v1/me/tracks"
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Content-Type": "application/json",
-        }
-        data = json.dumps({"ids": track_ids})
-
-        response = requests.put(url, headers=headers, data=data)
+        url = "https://api.spotify.com/v1/me/tracks"
+        response = self.session.put(url, json={"ids": track_ids})
         if (response.status_code == 200):
             print(f"{len(track_ids)} songs liked on Spotify.")
         else:

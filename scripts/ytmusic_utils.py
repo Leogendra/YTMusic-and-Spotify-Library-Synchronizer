@@ -102,7 +102,7 @@ class YTMusicManager:
 
 
     def search_on_ytmusic(self, track_name, track_artists):
-        query = f"{track_name} {" ".join(track_artists)}"
+        query = f"{track_name} {' '.join(track_artists)}"
         search_results = self.ytmusic.search(query, filter="songs")
 
         for result in search_results[:SEARCH_RESULTS_CHECKED]:
@@ -123,7 +123,7 @@ class YTMusicManager:
 
         for i, song in enumerate(liked_songs):
             trackName, track_artists = song
-            print(f"[YTMusic] {i+1}/{len(liked_songs)}: {trackName} - {", ".join(track_artists)}", end=" ")
+            print(f"[YTMusic] {i+1}/{len(liked_songs)}: {trackName} - {', '.join(track_artists)}", end=" ")
 
             add_token = self.search_on_ytmusic(trackName, track_artists)
             if add_token:
