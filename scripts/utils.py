@@ -1,13 +1,19 @@
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
+from collections import namedtuple
 from datetime import datetime, timezone
 import json
 import os
 import re
 
-VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|version|live)\b")
+# "version" alone is too broad, "Original Version" names the original, the duration tells versions apart
+VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|live)\b")
 TITLE_THRESHOLD = 90
 ARTISTS_THRESHOLD = 90
+# measured: matching pairs differ by 11 s at most, extended mixes and edits by 20 s and more
+DURATION_TOLERANCE_MS = 15000
+
+NormalizedTrack = namedtuple("NormalizedTrack", ["title", "artists", "duration_ms"])
 
 
 
@@ -63,26 +69,36 @@ def search_title(name):
 
 def normalize_track(track):
     title = clean_name(remove_parentesis(remove_suffix(track["title"])).lower())
-    artists = [clean_name(artist.lower()) for artist in track["artists"]]
-    return title, artists
+    artists = tuple(clean_name(artist.lower()) for artist in track["artists"])
+    return NormalizedTrack(title, artists, track.get("duration_ms"))
 
 
-def same_track(title_a, artists_a, title_b, artists_b):
+def close_durations(duration_a, duration_b):
+    # an unknown duration cannot veto
+    if (duration_a is None) or (duration_b is None):
+        return True
+    return abs(duration_a - duration_b) <= DURATION_TOLERANCE_MS
+
+
+def same_track(track_a, track_b):
     """
-    Single matching criterion shared by the diff and the search, inputs are normalized
+    Single matching criterion shared by the diff and the search, inputs come from normalize_track
     """
-    if (title_a, artists_a) == (title_b, artists_b):
+    # the duration only vetoes, same artist and close duration is still often another song
+    if not close_durations(track_a.duration_ms, track_b.duration_ms):
+        return False
+    if (track_a.title, track_a.artists) == (track_b.title, track_b.artists):
         return True
 
     # a remix or a live is a different track, so is "part 1" against "part 2"
-    if set(VERSION_KEYWORDS.findall(title_a)) != set(VERSION_KEYWORDS.findall(title_b)):
+    if set(VERSION_KEYWORDS.findall(track_a.title)) != set(VERSION_KEYWORDS.findall(track_b.title)):
         return False
-    if set(re.findall(r"\d+", title_a)) != set(re.findall(r"\d+", title_b)):
+    if set(re.findall(r"\d+", track_a.title)) != set(re.findall(r"\d+", track_b.title)):
         return False
 
-    title_score = fuzz.token_sort_ratio(title_a, title_b, processor=default_process)
+    title_score = fuzz.token_sort_ratio(track_a.title, track_b.title, processor=default_process)
     # token_set_ratio tolerates featured artists missing on one side
-    artists_score = fuzz.token_set_ratio(" ".join(artists_a), " ".join(artists_b), processor=default_process)
+    artists_score = fuzz.token_set_ratio(" ".join(track_a.artists), " ".join(track_b.artists), processor=default_process)
     return (title_score >= TITLE_THRESHOLD) and (artists_score >= ARTISTS_THRESHOLD)
 
 
@@ -90,17 +106,17 @@ def best_match(track, results):
     """
     Returns the (candidate, add_ref) pair closest to the track among those same_track accepts, None if none
     """
-    title, artists = normalize_track(track)
+    normalized = normalize_track(track)
     album = track.get("album") or ""
     best, best_score = None, None
 
     for candidate, add_ref in results:
-        candidate_title, candidate_artists = normalize_track(candidate)
-        if not same_track(title, artists, candidate_title, candidate_artists):
+        normalized_candidate = normalize_track(candidate)
+        if not same_track(normalized, normalized_candidate):
             continue
         # closest title first, the album breaks ties between a single and its album release
         score = (
-            fuzz.token_sort_ratio(title, candidate_title, processor=default_process),
+            fuzz.token_sort_ratio(normalized.title, normalized_candidate.title, processor=default_process),
             fuzz.ratio(album, candidate.get("album") or "", processor=default_process),
         )
         if (best_score is None) or (score > best_score):
@@ -109,24 +125,37 @@ def best_match(track, results):
     return best
 
 
+def add_duration(durations_by_key, track):
+    # a key can hold several durations, e.g. a single and its extended mix
+    durations_by_key.setdefault((track.title, track.artists), []).append(track.duration_ms)
+
+
+def has_exact_match(track, durations_by_key):
+    durations = durations_by_key.get((track.title, track.artists), [])
+    return any(close_durations(track.duration_ms, duration) for duration in durations)
+
+
 def build_track_index(tracks):
     normalized = [normalize_track(track) for track in tracks]
-    titles = [title for title, _ in normalized]
-    keys = {(title, tuple(artists)) for title, artists in normalized}
-    return normalized, titles, keys
+    titles = [track.title for track in normalized]
+    durations_by_key = {}
+    for track in normalized:
+        add_duration(durations_by_key, track)
+    return normalized, titles, durations_by_key
 
 
-def is_track_in_index(title, artists, index):
-    normalized, titles, keys = index
-    if (title, tuple(artists)) in keys:
+def is_track_in_index(track, index):
+    normalized, titles, durations_by_key = index
+    if has_exact_match(track, durations_by_key):
         return True
 
     # same_track requires the title score, so it doubles as a prefilter computed in C
+    # an exact key with a distant duration lands here too, and same_track rejects it
     hits = process.extract(
-        title, titles, scorer=fuzz.token_sort_ratio, processor=default_process,
+        track.title, titles, scorer=fuzz.token_sort_ratio, processor=default_process,
         score_cutoff=TITLE_THRESHOLD, limit=None,
     )
-    return any(same_track(title, artists, *normalized[i]) for _, _, i in hits)
+    return any(same_track(track, normalized[i]) for _, _, i in hits)
 
 
 def find_missing(source_tracks, target_tracks):
@@ -134,15 +163,15 @@ def find_missing(source_tracks, target_tracks):
     Returns the source tracks missing from the target, in source order
     """
     missing = []
-    seen = set()
+    seen = {}
     target_index = build_track_index(target_tracks)
 
     for track in source_tracks:
-        title, artists = normalize_track(track)
-        key = (title, tuple(artists))
-        if (key not in seen):
-            seen.add(key)
-            if not is_track_in_index(title, artists, target_index):
+        normalized = normalize_track(track)
+        # "Overcompensate" and "Overcompensate (edit)" share a key, only a close duration is a duplicate
+        if not has_exact_match(normalized, seen):
+            add_duration(seen, normalized)
+            if not is_track_in_index(normalized, target_index):
                 missing.append(track)
 
     return missing
