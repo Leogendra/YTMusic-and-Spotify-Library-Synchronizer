@@ -23,6 +23,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
    SPOTIFY_CLIENT_ID=Your_Client_ID
    SPOTIFY_CLIENT_SECRET=Your_Client_Secret
    ```
+    The app now uses the Authorization Code flow with PKCE. The `SPOTIFY_CLIENT_SECRET` can be omitted for public clients, but keeping it is fine for confidential clients.
    
 1. To setup the connection to your YTMusic account, first run the script `python main.py`, it will generate a `browser.json` file in the `tokens/` directory.
 
@@ -30,7 +31,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
 
 1. Run the script `python main.py` again to connect to your Spotify account.
 
-1. An URL is generated. Open the URL in your browser, it should redirect you to another URL starting with `http://localhost:5500/callback?code=`. Copy the code after `?code=`, and paste it into the terminal. This token is valid for 1 hour.
+1. An URL is generated. Open the URL in your browser, it should redirect you to another URL starting with `http://localhost:5500/callback?code=`. Copy the code after `?code=`, and paste it into the terminal. A refresh token is stored so the script can renew access automatically.
 
 1. You are now ready to use the synchronizer!
 

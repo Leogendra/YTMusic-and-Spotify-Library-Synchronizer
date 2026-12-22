@@ -19,7 +19,7 @@ if __name__ == "__main__":
 
     client_id = os.getenv('SPOTIFY_CLIENT_ID')
     client_secret = os.getenv('SPOTIFY_CLIENT_SECRET')
-    redirect_uri = "http://localhost:5500/callback"
+    redirect_uri = "http://127.0.0.1:5500/callback"
 
     create_folder("data/")
     create_folder("tokens/")

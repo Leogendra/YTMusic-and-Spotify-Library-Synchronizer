@@ -2,10 +2,13 @@ from scripts.utils import write_to_file, remove_parentesis, clean_name, are_stri
 import urllib.parse
 import requests
 import base64
+import hashlib
+import secrets
 import time
 import json
 
 SCOPE = "user-library-read user-library-modify playlist-read-private"
+TOKEN_PATH = "tokens/spotify_token.json"
 BOLD = "\033[1m"
 RED = "\033[91m"
 GREEN = "\033[92m"
@@ -23,57 +26,144 @@ class SpotifyManager:
         self.fetch_access_token()
 
 
-    def get_auth_url(self, scopes):
+    def get_auth_url(self, scopes, code_challenge):
         scopes = urllib.parse.quote(scopes)
-        return f"https://accounts.spotify.com/authorize?client_id={self.client_id}&response_type=code&redirect_uri={self.redirect_uri}&scope={scopes}"
+        return (
+            "https://accounts.spotify.com/authorize"
+            f"?client_id={self.client_id}"
+            "&response_type=code"
+            f"&redirect_uri={urllib.parse.quote(self.redirect_uri)}"
+            f"&scope={scopes}"
+            f"&code_challenge_method=S256"
+            f"&code_challenge={code_challenge}"
+        )
+
+
+    def _generate_pkce_pair(self):
+        verifier = secrets.token_urlsafe(64)
+        challenge = hashlib.sha256(verifier.encode()).digest()
+        challenge = base64.urlsafe_b64encode(challenge).decode().rstrip("=")
+        return verifier, challenge
+
+
+    def _parse_auth_code(self, raw_code):
+        # accept a bare code, "code=...", or the full callback URL
+        code = raw_code.strip()
+        if "code=" in code:
+            code = code.split("code=", 1)[1]
+        return code.split("&", 1)[0]
+
+
+    def _load_token_file(self):
+        try:
+            with open(TOKEN_PATH, "r", encoding="utf-8") as file:
+                token = json.load(file)
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+        
+        if isinstance(token, dict):
+            access_token = token.get("access_token")
+            return {
+                "access_token": access_token,
+                "refresh_token": token.get("refresh_token"),
+                "expires_at": token.get("expires_at", token.get("validity", 0)),
+            }
+        else:
+            return None
+
+
+    def _save_token_file(self, token_data):
+        with open(TOKEN_PATH, "w", encoding="utf-8") as file:
+            json.dump(token_data, file)
+
+
+    def _is_token_valid(self, token_data):
+        if not token_data:
+            return False
+        return token_data.get("access_token") and token_data.get("expires_at", 0) > time.time()
 
 
     def fetch_access_token(self):
-        # open token_auth file and check expiration date
-        try:
-            with open("tokens/spotify_token.json", "r", encoding="utf-8") as file:
-                token = json.load(file)
-                if (token["validity"] > time.time()):
-                    print("Spotify token is still valid.")
-                    self.token = token["token"]
-                    return
-                
-        except FileNotFoundError:
-            # create auth file if it doesn't exist
-            blank_token = {"token": None, "validity": 0}
-            with open("tokens/spotify_token.json", "w", encoding="utf-8") as file:
-                json.dump(blank_token, file)
+        token_data = self._load_token_file()
+        if self._is_token_valid(token_data):
+            print("Spotify token is still valid.")
+            self.token = token_data["access_token"]
+            return
 
-        token_url = self.get_auth_url(SCOPE)
+        if token_data and token_data.get("refresh_token"):
+            if self._refresh_access_token(token_data["refresh_token"]):
+                return
+
+        code_verifier, code_challenge = self._generate_pkce_pair()
+        token_url = self.get_auth_url(SCOPE, code_challenge)
         print(token_url)
-        code = input("code=")
+        code = self._parse_auth_code(input("code="))
 
-        auth_str = f"{self.client_id}:{self.client_secret}"
-        b64_auth_str = base64.b64encode(auth_str.encode()).decode()
-        headers = {
-            "Authorization": f"Basic {b64_auth_str}",
-            "Content-Type": "application/x-www-form-urlencoded",
-        }
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
         data = {
             "grant_type": "authorization_code",
-            "code": code.strip(),
+            "code": code,
             "redirect_uri": self.redirect_uri,
+            "code_verifier": code_verifier,
         }
+
+        if self.client_secret:
+            auth_str = f"{self.client_id}:{self.client_secret}"
+            b64_auth_str = base64.b64encode(auth_str.encode()).decode()
+            headers["Authorization"] = f"Basic {b64_auth_str}"
+        else:
+            data["client_id"] = self.client_id
+
         response = requests.post(
             "https://accounts.spotify.com/api/token", headers=headers, data=data
         )
 
-        if (response.status_code == 200):
-            self.token = response.json()["access_token"]
-            token = {
-                "token": self.token,
-                "validity": time.time() + 3600,
+        if response.status_code == 200:
+            payload = response.json()
+            self.token = payload["access_token"]
+            token_data = {
+                "access_token": self.token,
+                "refresh_token": payload.get("refresh_token"),
+                "expires_at": time.time() + payload.get("expires_in", 3600) - 60,
             }
-            with open("tokens/spotify_token.json", "w", encoding="utf-8") as file:
-                json.dump(token, file)
+            self._save_token_file(token_data)
         else:
-            print(f"Error while fetching access token: {response.status_code}")
-            self.token = None
+            raise RuntimeError(
+                f"Error while fetching access token: {response.status_code} {response.text}.\nPaste the full URL after allowing Spotify to connect to your account."
+            )
+
+
+    def _refresh_access_token(self, refresh_token):
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        data = {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        }
+
+        if self.client_secret:
+            auth_str = f"{self.client_id}:{self.client_secret}"
+            b64_auth_str = base64.b64encode(auth_str.encode()).decode()
+            headers["Authorization"] = f"Basic {b64_auth_str}"
+        else:
+            data["client_id"] = self.client_id
+
+        response = requests.post(
+            "https://accounts.spotify.com/api/token", headers=headers, data=data
+        )
+
+        if response.status_code == 200:
+            payload = response.json()
+            self.token = payload["access_token"]
+            token_data = {
+                "access_token": self.token,
+                "refresh_token": payload.get("refresh_token", refresh_token),
+                "expires_at": time.time() + payload.get("expires_in", 3600) - 60,
+            }
+            self._save_token_file(token_data)
+            return True
+
+        print(f"Error while refreshing access token: {response.status_code}")
+        return False
 
 
     def get_liked_songs(self):
