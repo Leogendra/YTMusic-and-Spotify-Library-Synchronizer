@@ -3,6 +3,7 @@ import urllib.parse
 import requests
 import base64
 import hashlib
+import threading
 import secrets
 import time
 import json
@@ -10,6 +11,11 @@ import json
 SCOPE = "user-library-read user-library-modify playlist-read-private"
 TOKEN_PATH = "tokens/spotify_token.json"
 SEARCH_RESULTS_CHECKED = 5
+REQUEST_TIMEOUT = 30
+MAX_RETRIES = 4
+DEFAULT_RETRY_AFTER = 5
+# beyond this, the app is throttled for a long time, waiting is pointless
+MAX_RETRY_AFTER = 120
 YELLOW = "\033[93m"
 RESET = "\033[0m"
 
@@ -23,8 +29,8 @@ class SpotifyManager:
         self.redirect_uri = redirect_uri
         self.token = None
         self.session = requests.Session()
+        self.token_lock = threading.Lock()
         self.fetch_access_token()
-        self.session.headers["Authorization"] = f"Bearer {self.token}"
         account_name = self._check_auth()
         print(f"Spotify token is valid ({account_name}).")
 
@@ -185,9 +191,71 @@ class SpotifyManager:
         return RuntimeError(error)
 
 
+    def _request(self, method, url, **kwargs):
+        """
+        Sends a Spotify Web API request, refreshes the token once on 401, retries on 429, 5xx and connection errors
+        """
+        retries = 0
+        refreshed = False
+        while True:
+            # the token is sent per request so a 401 can be matched to the token that caused it
+            token = self.token
+            try:
+                response = self.session.request(
+                    method, url, headers={"Authorization": f"Bearer {token}"}, timeout=REQUEST_TIMEOUT, **kwargs
+                )
+            except (requests.ConnectionError, requests.Timeout):
+                if (retries == MAX_RETRIES):
+                    raise
+                response = None
+
+            if (response is not None) and (response.status_code == 401) and (not refreshed):
+                refreshed = True
+                self._renew_token(token)
+                continue
+
+            delay = self._retry_delay(response, retries)
+            if (delay is None):
+                return response
+            retries += 1
+            reason = "connection error" if (response is None) else f"HTTP {response.status_code}"
+            print(f"{YELLOW}Spotify {reason}, retrying in {delay} s ({retries}/{MAX_RETRIES}){RESET}", flush=True)
+            time.sleep(delay)
+
+
+    def _retry_delay(self, response, retries):
+        """
+        Returns the seconds to wait before retrying, None if the response is final
+        """
+        if (retries == MAX_RETRIES):
+            return None
+        if (response is None) or (response.status_code >= 500):
+            return 2 ** retries
+        if (response.status_code == 429):
+            try:
+                delay = int(response.headers["Retry-After"])
+            except (KeyError, ValueError):
+                delay = DEFAULT_RETRY_AFTER
+            return delay if (delay <= MAX_RETRY_AFTER) else None
+        return None
+
+
+    def _renew_token(self, sent_token):
+        # concurrent 401s refresh once, the other threads retry with the token already renewed
+        with self.token_lock:
+            if (self.token != sent_token):
+                return
+            token_data = self._load_token_file()
+            refresh_token = token_data and token_data.get("refresh_token")
+            if not (refresh_token and self._refresh_access_token(refresh_token)):
+                raise RuntimeError(
+                    f"Spotify access token refused and could not be refreshed, delete {TOKEN_PATH} and run again to log in."
+                )
+
+
     def _check_auth(self):
         # a valid token can still be refused by the API, fail here rather than on the first sync call
-        response = self.session.get("https://api.spotify.com/v1/me")
+        response = self._request("GET", "https://api.spotify.com/v1/me")
         if response.status_code != 200:
             raise self._api_error("Spotify API access refused", response)
         user = response.json()
@@ -215,7 +283,7 @@ class SpotifyManager:
         seen = set()
 
         while url:
-            response = self.session.get(url)
+            response = self._request("GET", url)
             if response.status_code == 200:
                 data = response.json()
                 for item in data["items"]:
@@ -244,7 +312,7 @@ class SpotifyManager:
         query = f"track:{search_title(track['title'])} artist:{track['artists'][0]}"
         url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit={SEARCH_RESULTS_CHECKED}"
 
-        response = self.session.get(url)
+        response = self._request("GET", url)
         if (response.status_code != 200):
             raise self._api_error("Error while searching on Spotify", response)
 
@@ -256,6 +324,6 @@ class SpotifyManager:
 
 
     def add(self, track_ids):
-        response = self.session.put("https://api.spotify.com/v1/me/tracks", json={"ids": track_ids})
-        if (response.status_code != 200):
+        response = self._request("PUT", "https://api.spotify.com/v1/me/tracks", json={"ids": track_ids})
+        if (not response.ok):
             raise self._api_error("Error while liking songs on Spotify", response)
