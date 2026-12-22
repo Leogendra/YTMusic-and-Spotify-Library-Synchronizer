@@ -1,4 +1,4 @@
-from scripts.utils import write_to_file, remove_parentesis, clean_name, are_strings_similar
+from scripts.utils import write_to_file, normalize_track, track_key, are_strings_similar
 import urllib.parse
 import requests
 import base64
@@ -231,22 +231,19 @@ class SpotifyManager:
         """
         all_songs = []
         songs_to_add = []
+        spotify_keys = [track_key(*normalize_track(trackSpotify)) for trackSpotify in spotify_songs]
+        spotify_keys_set = set(spotify_keys)
 
         for trackYT in ytmusic_songs:
-            titleYT = clean_name(remove_parentesis(trackYT["name"]).lower())
-            artists_YT = [clean_name(artist.lower()) for artist in trackYT["artists"]]
+            titleYT, artists_YT = normalize_track(trackYT)
             all_songs.append((titleYT, ", ".join(artists_YT)))
 
             if ((titleYT, artists_YT) not in songs_to_add):
-                # Check if the song is already liked on YTMusic
-                isNotLiked = True
-                for trackSpotify in spotify_songs:
-                    titleSpotify = clean_name(remove_parentesis(trackSpotify["name"]).lower())
-                    artists_spotify = [clean_name(artist.lower()) for artist in trackSpotify["artists"]]
-
-                    if are_strings_similar(f"{titleSpotify} - {' '.join(artists_spotify)}".lower(), f"{titleYT} - {' '.join(artists_YT)}".lower()):
-                        isNotLiked = False
-                        break
+                # Check if the song is already liked on Spotify, exact match first then fuzzy
+                key = track_key(titleYT, artists_YT)
+                isNotLiked = (key not in spotify_keys_set) and not any(
+                    are_strings_similar(key, keySpotify) for keySpotify in spotify_keys
+                )
 
                 if (isNotLiked):
                     songs_to_add.append((titleYT, artists_YT))

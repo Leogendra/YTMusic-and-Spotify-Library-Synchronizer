@@ -1,4 +1,4 @@
-from scripts.utils import write_to_file, remove_parentesis, clean_name, are_strings_similar
+from scripts.utils import write_to_file, normalize_track, track_key, are_strings_similar
 from ytmusicapi import YTMusic
 import json
 import re
@@ -81,22 +81,19 @@ class YTMusicManager:
         """
         all_songs = []
         songs_to_add = []
+        ytmusic_keys = [track_key(*normalize_track(trackYT)) for trackYT in ytmusic_songs]
+        ytmusic_keys_set = set(ytmusic_keys)
 
         for trackSpotify in spotify_songs:
-            titleSpotify = clean_name(remove_parentesis(trackSpotify["name"]).lower())
-            artists_spotify = [clean_name(artist.lower()) for artist in trackSpotify["artists"]]
+            titleSpotify, artists_spotify = normalize_track(trackSpotify)
             all_songs.append((titleSpotify, ", ".join(artists_spotify)))
 
             if ((titleSpotify, artists_spotify) not in songs_to_add):
-                # Check if the song is already liked on YTMusic
-                isNotLiked = True
-                for trackYT in ytmusic_songs:
-                    titleYT = clean_name(remove_parentesis(trackYT["name"]).lower())
-                    artists_YT = [clean_name(artist.lower()) for artist in trackYT["artists"]]
-
-                    if are_strings_similar(f"{titleSpotify} - {' '.join(artists_spotify)}".lower(), f"{titleYT} - {' '.join(artists_YT)}".lower()):
-                        isNotLiked = False
-                        break
+                # Check if the song is already liked on YTMusic, exact match first then fuzzy
+                key = track_key(titleSpotify, artists_spotify)
+                isNotLiked = (key not in ytmusic_keys_set) and not any(
+                    are_strings_similar(key, keyYT) for keyYT in ytmusic_keys
+                )
 
                 if isNotLiked:
                     songs_to_add.append((titleSpotify, artists_spotify))

@@ -41,5 +41,15 @@ def remove_parentesis(name):
     return pattern.sub(lambda m: "" if should_remove(m) else m.group(0), name).strip()
 
 
+def normalize_track(track):
+    title = clean_name(remove_parentesis(track["name"]).lower())
+    artists = [clean_name(artist.lower()) for artist in track["artists"]]
+    return title, artists
+
+
+def track_key(title, artists):
+    return f"{title} - {' '.join(artists)}"
+
+
 def are_strings_similar(string1, string2, threshold=90):
     return fuzz.ratio(string1, string2) >= threshold
