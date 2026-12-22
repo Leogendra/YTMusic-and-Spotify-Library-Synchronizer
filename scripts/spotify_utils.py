@@ -1,4 +1,4 @@
-from scripts.utils import write_to_file, normalize_track, search_title, same_track, build_track_index, is_track_in_index
+from scripts.utils import normalize_track, search_title, same_track
 import urllib.parse
 import requests
 import base64
@@ -10,9 +10,6 @@ import json
 SCOPE = "user-library-read user-library-modify playlist-read-private"
 TOKEN_PATH = "tokens/spotify_token.json"
 SEARCH_RESULTS_CHECKED = 5
-BOLD = "\033[1m"
-RED = "\033[91m"
-GREEN = "\033[92m"
 YELLOW = "\033[93m"
 RESET = "\033[0m"
 
@@ -197,7 +194,21 @@ class SpotifyManager:
         return user.get("display_name") or user.get("id")
 
 
+    def _to_track(self, track, added_at=None):
+        return {
+            "id": track["id"],
+            "title": track["name"],
+            "artists": [artist["name"] for artist in track["artists"]],
+            "album": track["album"]["name"],
+            "duration_ms": track["duration_ms"],
+            "added_at": added_at,
+        }
+
+
     def get_liked_songs(self):
+        """
+        Returns the liked songs, oldest first
+        """
         # default page size is 20, the "next" URL keeps the limit
         url = "https://api.spotify.com/v1/me/tracks?limit=50"
         liked_songs = []
@@ -207,101 +218,46 @@ class SpotifyManager:
             response = self.session.get(url)
             if response.status_code == 200:
                 data = response.json()
-                for song in data["items"]:
-                    name = song["track"]["name"]
-                    artists = [artist["name"] for artist in song["track"]["artists"]]
-                    key = (name, tuple(artists))
+                for item in data["items"]:
+                    # local files have no Spotify id to compare or like
+                    if item["track"].get("is_local"):
+                        continue
+                    track = self._to_track(item["track"], item["added_at"])
+                    key = (track["title"], tuple(track["artists"]))
 
                     if (key not in seen):
                         seen.add(key)
-                        liked_songs.append({
-                            "name": name,
-                            "artists": artists,
-                        })
+                        liked_songs.append(track)
                 url = data.get("next")
             else:
                 raise self._api_error("Error while fetching liked songs", response)
 
-        return liked_songs
+        # the API returns the newest first
+        return liked_songs[::-1]
 
-    
 
-    def get_music_to_add(self, spotify_songs, ytmusic_songs):
+    def search(self, track):
         """
-        Returns the YTMusic songs missing from Spotify, with their original title and artists
+        Returns (candidate, id to like) for the first matching result, None if no result matches
         """
-        all_songs = []
-        songs_to_add = []
-        seen = set()
-        spotify_index = build_track_index(spotify_songs)
-
-        for trackYT in ytmusic_songs:
-            titleYT, artists_YT = normalize_track(trackYT)
-            all_songs.append((titleYT, ", ".join(artists_YT)))
-
-            key = (titleYT, tuple(artists_YT))
-            if (key not in seen):
-                seen.add(key)
-                # Check if the song is already liked on Spotify
-                if not is_track_in_index(titleYT, artists_YT, spotify_index):
-                    songs_to_add.append(trackYT)
-        
-        write_to_file("data/tracks_ytmusic.txt", all_songs)
-
-        return songs_to_add
-    
-
-    def search_on_spotify(self, track):
         # search with the original values without annotations, normalize only to compare
-        query = f"track:{search_title(track['name'])} artist:{track['artists'][0]}"
+        query = f"track:{search_title(track['title'])} artist:{track['artists'][0]}"
         track_name, track_artists = normalize_track(track)
         url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit={SEARCH_RESULTS_CHECKED}"
 
-        try:
-            response = self.session.get(url)
-            if (response.status_code == 200):
-                results = response.json().get("tracks", {}).get("items", [])
-                for result in results:
-                    candidate = {
-                        "name": result["name"],
-                        "artists": [artist["name"] for artist in result["artists"]],
-                    }
-                    if same_track(track_name, track_artists, *normalize_track(candidate)):
-                        return result["id"]
-                
-        except Exception as e:
-            print(f"Error while searching on Spotify: {e}")
+        response = self.session.get(url)
+        if (response.status_code != 200):
+            raise self._api_error("Error while searching on Spotify", response)
+
+        for result in response.json().get("tracks", {}).get("items", []):
+            candidate = self._to_track(result)
+            if same_track(track_name, track_artists, *normalize_track(candidate)):
+                return candidate, candidate["id"]
 
         return None
 
 
-    def like_songs_on_spotify(self, track_ids):
-        url = "https://api.spotify.com/v1/me/tracks"
-        response = self.session.put(url, json={"ids": track_ids})
-        if (response.status_code == 200):
-            print(f"{len(track_ids)} songs liked on Spotify.")
-        else:
-            print(f"Error while liking song on Spotify: {response.status_code}")
-    
-
-    def search_and_add(self, liked_songs):
-        not_found = []
-        found_songs = []
-
-        for i, song in enumerate(liked_songs):
-            print(f"[Spotify] {i+1}/{len(liked_songs)}: {song['name']} - {song['artists'][0]}", end=" ")
-            track_id = self.search_on_spotify(song)
-            if track_id:
-                print(f"{GREEN}Found!{RESET}")
-                found_songs.append(track_id)
-            else:
-                print(f"{RED}Not found{RESET}")
-                not_found.append(song)
-
-        confirm = input("Press enter to add to Spotify: ")
-        if (found_songs and (confirm == "")):
-            for i in range(0, len(found_songs), 50):
-                self.like_songs_on_spotify(found_songs[i:i+50])
-
-        if (not_found):
-            write_to_file("data/not_found_spotify.txt", [(song["name"], song["artists"]) for song in not_found])
+    def add(self, track_ids):
+        response = self.session.put("https://api.spotify.com/v1/me/tracks", json={"ids": track_ids})
+        if (response.status_code != 200):
+            raise self._api_error("Error while liking songs on Spotify", response)

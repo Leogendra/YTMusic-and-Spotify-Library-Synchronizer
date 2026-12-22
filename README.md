@@ -52,19 +52,19 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
 
     - Choose an option for retrieving the liked songs:
         - **1**: Retrieve songs from Spotify/YTMusic likes/library.
-        - **2**: Retrieve songs from `add_to_spotify.txt`/`add_to_ytmusic.txt` files.
+        - **2**: Resume the `data/plan_to_spotify.json`/`data/plan_to_ytmusic.json` plans from the last run.
   
-    - Missing songs will be added to the target platform. It will first search for the song by title and artist, and after all songs are processed, you will be asked to confirm the changes. Press `enter` to confirm, or anything else to cancel and review the tracks in the `data/add_to_spotify.txt` or `data/add_to_ytmusic.txt` files.
+    - Missing songs are searched on the target platform by title and artist, and the result is saved in a plan before anything is added. You are then asked to confirm. Press `enter` to add the found songs, oldest first, or anything else to cancel. You can edit the plan before confirming, or before resuming it with option **2**: set the `status` of an item to `"skipped"` to leave it out.
 
 1. **Generated files:**
-    - `data/tracks_*.txt`: List of liked songs on Spotify / YTMusic.
-    - `data/add_to_*.txt`: List of songs to be added to each platform.
-    - `data/not_found_*.txt`: List of songs not found on each platform.
-  
-    By default, tracks are ordered by added date. If you want to sort the songs alphabetically, set the environment variable `SORT_ALPHABETICALLY` to `true` in the `.env` file.
-    ```env
-    SORT_ALPHABETICALLY=true
-    ```
+    - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration and (Spotify only) added date.
+    - `data/plan_to_*.json`: Songs missing from each platform, oldest first. Each item has a `status`:
+        - `pending`: not searched yet (the run was interrupted).
+        - `found`: a matching `candidate` was found, it will be added.
+        - `not_found`: no search result matched.
+        - `error`: the search or the add failed, see `error`. It is searched again when the plan is resumed.
+        - `skipped`: set by hand, never added.
+        - `added`: done, never added again.
 
 ---
 

@@ -1,11 +1,10 @@
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
-from dotenv import load_dotenv
+from datetime import datetime, timezone
+import json
 import os
 import re
 
-load_dotenv()
-sortAlphabetically = os.getenv("SORT_ALPHABETICALLY") == "true"
 VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|version|live)\b")
 TITLE_THRESHOLD = 90
 ARTISTS_THRESHOLD = 90
@@ -13,14 +12,21 @@ ARTISTS_THRESHOLD = 90
 
 
 
-def write_to_file(filePath, items, ):
-    if sortAlphabetically:
-        items = sorted(items, key=lambda x: (x[0].lower(), x[1][0].lower()))
-    with open(filePath, "w", encoding="utf-8") as file:
-        for item in items:
-            name = item[0]
-            artists = item[1] if isinstance(item[1], str) else ", ".join(item[1])
-            file.write(f"{name} - {artists}\n")
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def write_json(path, data):
+    # write then rename, an interrupted run never leaves a truncated file
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, path)
+
+
+def read_json(path):
+    with open(path, "r", encoding="utf-8") as file:
+        return json.load(file)
 
 
 def create_folder(filePath):
@@ -56,7 +62,7 @@ def search_title(name):
 
 
 def normalize_track(track):
-    title = clean_name(remove_parentesis(remove_suffix(track["name"])).lower())
+    title = clean_name(remove_parentesis(remove_suffix(track["title"])).lower())
     artists = [clean_name(artist.lower()) for artist in track["artists"]]
     return title, artists
 
@@ -98,3 +104,22 @@ def is_track_in_index(title, artists, index):
         score_cutoff=TITLE_THRESHOLD, limit=None,
     )
     return any(same_track(title, artists, *normalized[i]) for _, _, i in hits)
+
+
+def find_missing(source_tracks, target_tracks):
+    """
+    Returns the source tracks missing from the target, in source order
+    """
+    missing = []
+    seen = set()
+    target_index = build_track_index(target_tracks)
+
+    for track in source_tracks:
+        title, artists = normalize_track(track)
+        key = (title, tuple(artists))
+        if (key not in seen):
+            seen.add(key)
+            if not is_track_in_index(title, artists, target_index):
+                missing.append(track)
+
+    return missing
