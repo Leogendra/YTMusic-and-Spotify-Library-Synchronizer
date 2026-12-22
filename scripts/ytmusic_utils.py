@@ -21,8 +21,9 @@ class YTMusicManager:
             with open(auth_file, "r", encoding="utf-8") as file:
                 browser_token = json.load(file)
                 if (browser_token["Cookie"] != "YOUR_COOKIE") and (browser_token["Authorization"] != ""):
-                    print("YTMusic token is still valid.")
                     self.ytmusic = YTMusic(auth_file)
+                    account_name = self._check_auth(auth_file)
+                    print(f"YTMusic token is still valid ({account_name}).")
                     return
 
         except FileNotFoundError:
@@ -41,6 +42,17 @@ class YTMusicManager:
 
         print(f"Please fill in the {auth_file} file with your cookie.")
         exit(0)
+
+
+    def _check_auth(self, auth_file):
+        # library calls silently return [] on a logged-out session, the account menu raises instead
+        try:
+            return self.ytmusic.get_account_info()["accountName"]
+        except Exception as e:
+            raise RuntimeError(
+                f"YTMusic authentication failed ({type(e).__name__}: {e}).\n"
+                f"Refresh the headers in {auth_file} from a new music.youtube.com request."
+            ) from e
 
 
     def get_library_songs(self, limit=None):
