@@ -1,4 +1,4 @@
-from scripts.utils import create_folder, write_to_file
+from scripts.utils import create_folder, write_to_file, normalize_track
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
 from dotenv import load_dotenv
@@ -70,8 +70,9 @@ if __name__ == "__main__":
         spotify_to_add = spotify.get_music_to_add(spotify_liked_songs, ytmusic_library_songs)
         print(f"\nFound {len(ytmusic_to_add)} songs to add to YTMusic.")
         print(f"Found {len(spotify_to_add)} songs to add to Spotify.")
-        write_to_file("data/add_to_ytmusic.txt", ytmusic_to_add)
-        write_to_file("data/add_to_spotify.txt", spotify_to_add)
+        # normalized values have no "-" or ",", which keeps the separators parsable for option 2
+        write_to_file("data/add_to_ytmusic.txt", [normalize_track(song) for song in ytmusic_to_add])
+        write_to_file("data/add_to_spotify.txt", [normalize_track(song) for song in spotify_to_add])
 
     if (choice == "2"):
         print(f"Reading from {UNDERLINED}add_to_ytmusic.txt{RESET} and {UNDERLINED}add_to_spotify.txt{RESET} files...")
@@ -81,12 +82,12 @@ if __name__ == "__main__":
         with open("data/add_to_ytmusic.txt", "r", encoding="utf-8") as file:
             for line in file:
                 name, artists = line.strip().split(" - ")
-                ytmusic_to_add.append((name, artists.split(", ")))
+                ytmusic_to_add.append({"name": name, "artists": artists.split(", ")})
 
         with open("data/add_to_spotify.txt", "r", encoding="utf-8") as file:
             for line in file:
                 name, artists = line.strip().split(" - ")[:2]
-                spotify_to_add.append((name, artists.split(", ")))
+                spotify_to_add.append({"name": name, "artists": artists.split(", ")})
     
 
     if (toYTMusic and ytmusic_to_add):

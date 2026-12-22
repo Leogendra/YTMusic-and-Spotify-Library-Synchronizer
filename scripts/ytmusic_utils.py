@@ -1,4 +1,4 @@
-from scripts.utils import write_to_file, normalize_track, same_track, build_track_index, is_track_in_index
+from scripts.utils import write_to_file, normalize_track, search_title, same_track, build_track_index, is_track_in_index
 from ytmusicapi import YTMusic
 import json
 import re
@@ -78,7 +78,7 @@ class YTMusicManager:
 
     def get_music_to_add(self, ytmusic_songs, spotify_songs):
         """
-        Returns a list of (tuples) songs to add to YTMusic: (title, artist)
+        Returns the Spotify songs missing from YTMusic, with their original title and artists
         """
         all_songs = []
         songs_to_add = []
@@ -94,15 +94,17 @@ class YTMusicManager:
                 seen.add(key)
                 # Check if the song is already liked on YTMusic
                 if not is_track_in_index(titleSpotify, artists_spotify, ytmusic_index):
-                    songs_to_add.append((titleSpotify, artists_spotify))
+                    songs_to_add.append(trackSpotify)
 
         write_to_file("data/tracks_spotify.txt", all_songs)
 
         return songs_to_add
 
 
-    def search_on_ytmusic(self, track_name, track_artists):
-        query = f"{track_name} {' '.join(track_artists)}"
+    def search_on_ytmusic(self, track):
+        # search with the original values without annotations, normalize only to compare
+        query = f"{search_title(track['name'])} {' '.join(track['artists'])}"
+        track_name, track_artists = normalize_track(track)
         search_results = self.ytmusic.search(query, filter="songs")
 
         for result in search_results[:SEARCH_RESULTS_CHECKED]:
@@ -122,10 +124,9 @@ class YTMusicManager:
         not_found = []
 
         for i, song in enumerate(liked_songs):
-            trackName, track_artists = song
-            print(f"[YTMusic] {i+1}/{len(liked_songs)}: {trackName} - {', '.join(track_artists)}", end=" ")
+            print(f"[YTMusic] {i+1}/{len(liked_songs)}: {song['name']} - {', '.join(song['artists'])}", end=" ")
 
-            add_token = self.search_on_ytmusic(trackName, track_artists)
+            add_token = self.search_on_ytmusic(song)
             if add_token:
                 feedback_tokens.append(add_token)
                 print(f"{GREEN}Found!{RESET}")
@@ -139,4 +140,4 @@ class YTMusicManager:
             print(f"{len(feedback_tokens)} songs added to YTMusic.")
 
         if not_found:
-            write_to_file("data/not_found_ytmusic.txt", not_found)
+            write_to_file("data/not_found_ytmusic.txt", [(song["name"], song["artists"]) for song in not_found])

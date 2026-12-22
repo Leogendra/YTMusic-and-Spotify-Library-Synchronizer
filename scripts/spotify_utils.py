@@ -1,4 +1,4 @@
-from scripts.utils import write_to_file, normalize_track, same_track, build_track_index, is_track_in_index
+from scripts.utils import write_to_file, normalize_track, search_title, same_track, build_track_index, is_track_in_index
 import urllib.parse
 import requests
 import base64
@@ -228,7 +228,7 @@ class SpotifyManager:
 
     def get_music_to_add(self, spotify_songs, ytmusic_songs):
         """
-        Returns a list of (tuples) songs to add to Spotify: (title, artist)
+        Returns the YTMusic songs missing from Spotify, with their original title and artists
         """
         all_songs = []
         songs_to_add = []
@@ -244,15 +244,17 @@ class SpotifyManager:
                 seen.add(key)
                 # Check if the song is already liked on Spotify
                 if not is_track_in_index(titleYT, artists_YT, spotify_index):
-                    songs_to_add.append((titleYT, artists_YT))
+                    songs_to_add.append(trackYT)
         
         write_to_file("data/tracks_ytmusic.txt", all_songs)
 
         return songs_to_add
     
 
-    def search_on_spotify(self, track_name, track_artists):
-        query = f"track:{track_name} artist:{track_artists[0]}"
+    def search_on_spotify(self, track):
+        # search with the original values without annotations, normalize only to compare
+        query = f"track:{search_title(track['name'])} artist:{track['artists'][0]}"
+        track_name, track_artists = normalize_track(track)
         url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit={SEARCH_RESULTS_CHECKED}"
 
         try:
@@ -287,9 +289,8 @@ class SpotifyManager:
         found_songs = []
 
         for i, song in enumerate(liked_songs):
-            trackName, track_artists = song
-            print(f"[Spotify] {i+1}/{len(liked_songs)}: {trackName} - {track_artists[0]}", end=" ")
-            track_id = self.search_on_spotify(trackName, track_artists)
+            print(f"[Spotify] {i+1}/{len(liked_songs)}: {song['name']} - {song['artists'][0]}", end=" ")
+            track_id = self.search_on_spotify(song)
             if track_id:
                 print(f"{GREEN}Found!{RESET}")
                 found_songs.append(track_id)
@@ -303,4 +304,4 @@ class SpotifyManager:
                 self.like_songs_on_spotify(found_songs[i:i+50])
 
         if (not_found):
-            write_to_file("data/not_found_spotify.txt", not_found)
+            write_to_file("data/not_found_spotify.txt", [(song["name"], song["artists"]) for song in not_found])

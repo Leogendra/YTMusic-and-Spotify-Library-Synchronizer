@@ -29,7 +29,8 @@ def create_folder(filePath):
 
 
 def clean_name(name):
-    name = name.replace("-", "").replace(",", "").strip()
+    # "jay-z" -> "jay z", not "jayz"
+    name = name.replace("-", " ").replace(",", "").strip()
     return re.sub(r"\s+", " ", name)
 
 
@@ -47,6 +48,11 @@ def remove_suffix(name):
     # Spotify suffixes like " - Remastered 2011", kept if there is a keyword inside
     title, separator, suffix = name.partition(" - ")
     return title if (separator and should_remove(suffix)) else name
+
+
+def search_title(name):
+    # "(feat. X)" and annotations make the search miss, versions are kept
+    return remove_parentesis(remove_suffix(name))
 
 
 def normalize_track(track):
