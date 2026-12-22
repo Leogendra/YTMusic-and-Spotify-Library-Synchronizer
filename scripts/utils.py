@@ -10,8 +10,9 @@ import re
 VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|live)\b")
 TITLE_THRESHOLD = 90
 ARTISTS_THRESHOLD = 90
-# measured: matching pairs differ by 11 s at most, extended mixes and edits by 20 s and more
-DURATION_TOLERANCE_MS = 15000
+# measured: the same master differs by 1 s at most, another master of the same song by 2.5 s,
+# other versions by 4.6 s and more. Kept tight: a false match hides a track, a false missing one shows in the plan
+DURATION_TOLERANCE_MS = 3000
 
 
 # a TypedDict and not a dataclass: tracks go as-is into the JSON snapshots and plans and come back from read_json
