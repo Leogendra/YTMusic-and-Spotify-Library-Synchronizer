@@ -1,4 +1,4 @@
-from scripts.utils import search_title, best_match
+from scripts.utils import Track, search_title, best_match
 import urllib.parse
 import requests
 import base64
@@ -262,7 +262,7 @@ class SpotifyManager:
         return user.get("display_name") or user.get("id")
 
 
-    def _to_track(self, track, added_at=None):
+    def _to_track(self, track: dict, added_at: str | None = None) -> Track:
         return {
             "id": track["id"],
             "title": track["name"],
@@ -273,7 +273,7 @@ class SpotifyManager:
         }
 
 
-    def get_liked_songs(self):
+    def get_liked_songs(self) -> list[Track]:
         """
         Returns the liked songs, oldest first
         """
@@ -304,7 +304,7 @@ class SpotifyManager:
         return liked_songs[::-1]
 
 
-    def search(self, track):
+    def search(self, track: Track) -> tuple[Track, str] | None:
         """
         Returns (candidate, id to like) for the best matching result, None if no result matches
         """

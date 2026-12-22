@@ -1,4 +1,4 @@
-from scripts.utils import search_title, best_match
+from scripts.utils import Track, search_title, best_match
 from ytmusicapi import YTMusic
 import json
 
@@ -50,7 +50,7 @@ class YTMusicManager:
             ) from e
 
 
-    def _to_track(self, song):
+    def _to_track(self, song: dict) -> Track:
         duration = song.get("duration_seconds")
         return {
             "id": song["videoId"],
@@ -63,7 +63,7 @@ class YTMusicManager:
         }
 
 
-    def get_library_songs(self, limit=None):
+    def get_library_songs(self, limit: int | None = None) -> list[Track]:
         """
         Returns the library songs, oldest first
         """
@@ -82,7 +82,7 @@ class YTMusicManager:
         return cleaned_songs[::-1]
 
 
-    def search(self, track):
+    def search(self, track: Track) -> tuple[Track, str] | None:
         """
         Returns (candidate, feedback token to add it) for the best matching result, None if no result matches
         """

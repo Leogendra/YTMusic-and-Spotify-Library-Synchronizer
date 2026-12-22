@@ -1,7 +1,7 @@
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
-from collections import namedtuple
 from datetime import datetime, timezone
+from typing import NamedTuple, TypedDict
 import json
 import os
 import re
@@ -13,7 +13,22 @@ ARTISTS_THRESHOLD = 90
 # measured: matching pairs differ by 11 s at most, extended mixes and edits by 20 s and more
 DURATION_TOLERANCE_MS = 15000
 
-NormalizedTrack = namedtuple("NormalizedTrack", ["title", "artists", "duration_ms"])
+
+# a TypedDict and not a dataclass: tracks go as-is into the JSON snapshots and plans and come back from read_json
+# no platform field, the snapshot and the plan name it once at the top level
+class Track(TypedDict):
+    id: str
+    title: str  # original, normalized only to compare
+    artists: list[str]
+    album: str | None
+    duration_ms: int | None
+    added_at: str | None  # ISO 8601, Spotify only
+
+
+class NormalizedTrack(NamedTuple):
+    title: str
+    artists: tuple[str, ...]
+    duration_ms: int | None
 
 
 
@@ -67,7 +82,7 @@ def search_title(name):
     return remove_parentesis(remove_suffix(name))
 
 
-def normalize_track(track):
+def normalize_track(track: Track) -> NormalizedTrack:
     title = clean_name(remove_parentesis(remove_suffix(track["title"])).lower())
     artists = tuple(clean_name(artist.lower()) for artist in track["artists"])
     return NormalizedTrack(title, artists, track.get("duration_ms"))
@@ -80,7 +95,7 @@ def close_durations(duration_a, duration_b):
     return abs(duration_a - duration_b) <= DURATION_TOLERANCE_MS
 
 
-def same_track(track_a, track_b):
+def same_track(track_a: NormalizedTrack, track_b: NormalizedTrack) -> bool:
     """
     Single matching criterion shared by the diff and the search, inputs come from normalize_track
     """
@@ -102,7 +117,7 @@ def same_track(track_a, track_b):
     return (title_score >= TITLE_THRESHOLD) and (artists_score >= ARTISTS_THRESHOLD)
 
 
-def best_match(track, results):
+def best_match(track: Track, results: list[tuple[Track, str]]) -> tuple[Track, str] | None:
     """
     Returns the (candidate, add_ref) pair closest to the track among those same_track accepts, None if none
     """
@@ -158,12 +173,12 @@ def is_track_in_index(track, index):
     return any(same_track(track, normalized[i]) for _, _, i in hits)
 
 
-def find_missing(source_tracks, target_tracks):
+def find_missing(source_tracks: list[Track], target_tracks: list[Track]) -> list[Track]:
     """
     Returns the source tracks missing from the target, in source order
     """
     missing = []
-    seen = {}
+    seen: dict[tuple[str, tuple[str, ...]], list[int | None]] = {}
     target_index = build_track_index(target_tracks)
 
     for track in source_tracks:
