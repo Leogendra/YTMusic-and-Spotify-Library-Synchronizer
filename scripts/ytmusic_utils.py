@@ -1,8 +1,9 @@
-from scripts.utils import write_to_file, normalize_track, track_key, are_strings_similar
+from scripts.utils import write_to_file, normalize_track, same_track, build_track_index, is_track_in_index
 from ytmusicapi import YTMusic
 import json
 import re
 
+SEARCH_RESULTS_CHECKED = 5
 RED = "\033[91m"
 GREEN = "\033[92m"
 RESET = "\033[0m"
@@ -81,26 +82,39 @@ class YTMusicManager:
         """
         all_songs = []
         songs_to_add = []
-        ytmusic_keys = [track_key(*normalize_track(trackYT)) for trackYT in ytmusic_songs]
-        ytmusic_keys_set = set(ytmusic_keys)
+        seen = set()
+        ytmusic_index = build_track_index(ytmusic_songs)
 
         for trackSpotify in spotify_songs:
             titleSpotify, artists_spotify = normalize_track(trackSpotify)
             all_songs.append((titleSpotify, ", ".join(artists_spotify)))
 
-            if ((titleSpotify, artists_spotify) not in songs_to_add):
-                # Check if the song is already liked on YTMusic, exact match first then fuzzy
-                key = track_key(titleSpotify, artists_spotify)
-                isNotLiked = (key not in ytmusic_keys_set) and not any(
-                    are_strings_similar(key, keyYT) for keyYT in ytmusic_keys
-                )
-
-                if isNotLiked:
+            key = (titleSpotify, tuple(artists_spotify))
+            if (key not in seen):
+                seen.add(key)
+                # Check if the song is already liked on YTMusic
+                if not is_track_in_index(titleSpotify, artists_spotify, ytmusic_index):
                     songs_to_add.append((titleSpotify, artists_spotify))
 
         write_to_file("data/tracks_spotify.txt", all_songs)
 
         return songs_to_add
+
+
+    def search_on_ytmusic(self, track_name, track_artists):
+        query = f"{track_name} {" ".join(track_artists)}"
+        search_results = self.ytmusic.search(query, filter="songs")
+
+        for result in search_results[:SEARCH_RESULTS_CHECKED]:
+            candidate = {
+                "name": result["title"],
+                "artists": [artist["name"] for artist in result.get("artists") or []],
+            }
+            add_token = (result.get("feedbackTokens") or {}).get("add")
+            if add_token and same_track(track_name, track_artists, *normalize_track(candidate)):
+                return add_token
+
+        return None
 
 
     def search_and_add(self, liked_songs):
@@ -111,16 +125,10 @@ class YTMusicManager:
             trackName, track_artists = song
             print(f"[YTMusic] {i+1}/{len(liked_songs)}: {trackName} - {", ".join(track_artists)}", end=" ")
 
-            query = f"{trackName} {" ".join(track_artists)}"
-            search_results = self.ytmusic.search(query, filter="songs")
-            if search_results:
-                try:
-                    first_result = search_results[0]
-                    feedback_tokens.append(first_result["feedbackTokens"]["add"])
-                    print(f"{GREEN}Found!{RESET}")
-                except:
-                    not_found.append(song)
-                    print(f"{RED}Not found{RESET}")
+            add_token = self.search_on_ytmusic(trackName, track_artists)
+            if add_token:
+                feedback_tokens.append(add_token)
+                print(f"{GREEN}Found!{RESET}")
             else:
                 not_found.append(song)
                 print(f"{RED}Not found{RESET}")

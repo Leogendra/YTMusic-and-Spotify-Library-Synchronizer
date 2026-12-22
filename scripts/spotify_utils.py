@@ -1,4 +1,4 @@
-from scripts.utils import write_to_file, normalize_track, track_key, are_strings_similar
+from scripts.utils import write_to_file, normalize_track, same_track, build_track_index, is_track_in_index
 import urllib.parse
 import requests
 import base64
@@ -9,6 +9,7 @@ import json
 
 SCOPE = "user-library-read user-library-modify playlist-read-private"
 TOKEN_PATH = "tokens/spotify_token.json"
+SEARCH_RESULTS_CHECKED = 5
 BOLD = "\033[1m"
 RED = "\033[91m"
 GREEN = "\033[92m"
@@ -231,21 +232,18 @@ class SpotifyManager:
         """
         all_songs = []
         songs_to_add = []
-        spotify_keys = [track_key(*normalize_track(trackSpotify)) for trackSpotify in spotify_songs]
-        spotify_keys_set = set(spotify_keys)
+        seen = set()
+        spotify_index = build_track_index(spotify_songs)
 
         for trackYT in ytmusic_songs:
             titleYT, artists_YT = normalize_track(trackYT)
             all_songs.append((titleYT, ", ".join(artists_YT)))
 
-            if ((titleYT, artists_YT) not in songs_to_add):
-                # Check if the song is already liked on Spotify, exact match first then fuzzy
-                key = track_key(titleYT, artists_YT)
-                isNotLiked = (key not in spotify_keys_set) and not any(
-                    are_strings_similar(key, keySpotify) for keySpotify in spotify_keys
-                )
-
-                if (isNotLiked):
+            key = (titleYT, tuple(artists_YT))
+            if (key not in seen):
+                seen.add(key)
+                # Check if the song is already liked on Spotify
+                if not is_track_in_index(titleYT, artists_YT, spotify_index):
                     songs_to_add.append((titleYT, artists_YT))
         
         write_to_file("data/tracks_ytmusic.txt", all_songs)
@@ -253,17 +251,22 @@ class SpotifyManager:
         return songs_to_add
     
 
-    def search_on_spotify(self, track_name, artist_name):
-        query = f"track:{track_name} artist:{artist_name}"
-        url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit=1"
+    def search_on_spotify(self, track_name, track_artists):
+        query = f"track:{track_name} artist:{track_artists[0]}"
+        url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit={SEARCH_RESULTS_CHECKED}"
         headers = {"Authorization": f"Bearer {self.token}"}
 
         try:
             response = requests.get(url, headers=headers)
             if (response.status_code == 200):
                 results = response.json().get("tracks", {}).get("items", [])
-                if (results):
-                    return results[0]["id"]
+                for result in results:
+                    candidate = {
+                        "name": result["name"],
+                        "artists": [artist["name"] for artist in result["artists"]],
+                    }
+                    if same_track(track_name, track_artists, *normalize_track(candidate)):
+                        return result["id"]
                 
         except Exception as e:
             print(f"Error while searching on Spotify: {e}")
@@ -293,7 +296,7 @@ class SpotifyManager:
         for i, song in enumerate(liked_songs):
             trackName, track_artists = song
             print(f"[Spotify] {i+1}/{len(liked_songs)}: {trackName} - {track_artists[0]}", end=" ")
-            track_id = self.search_on_spotify(trackName, track_artists[0])
+            track_id = self.search_on_spotify(trackName, track_artists)
             if track_id:
                 print(f"{GREEN}Found!{RESET}")
                 found_songs.append(track_id)
