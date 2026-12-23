@@ -327,7 +327,10 @@ class SpotifyManager:
         Returns the ranked candidates, see rank_candidates
         """
         # search with the original values without annotations, normalize only to compare
-        query = f"track:{search_title(track['title'])} artist:{track['artists'][0]}"
+        query = f"track:{search_title(track['title'])}"
+        # YTMusic can return a song without artist
+        if track["artists"]:
+            query += f" artist:{track['artists'][0]}"
         url = f"https://api.spotify.com/v1/search?q={urllib.parse.quote(query)}&type=track&limit={SEARCH_RESULTS_CHECKED}"
 
         response = self._request("GET", url)
