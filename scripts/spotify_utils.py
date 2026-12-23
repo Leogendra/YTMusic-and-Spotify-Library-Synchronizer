@@ -10,7 +10,7 @@ import time
 import json
 import webbrowser
 
-SCOPE = "user-library-read user-library-modify playlist-read-private"
+SCOPE = "user-library-read user-library-modify"
 TOKEN_PATH = "tokens/spotify_token.json"
 SEARCH_RESULTS_CHECKED = 5
 REQUEST_TIMEOUT = 30
