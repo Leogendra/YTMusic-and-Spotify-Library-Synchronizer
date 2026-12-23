@@ -84,7 +84,7 @@ Python 3.10 or newer is required.
         - `skipped`: set with "Never propose this song", never added.
         - `added`: done, never added again.
     - `data/matches.json`: Pairs you accepted (`"same": true`) or refused (`"same": false`) on the review page. To forget a choice, use Undo on the page, make another choice, or delete its entry from this file.
-    - `data/skipped.json`: Songs you chose to never propose, by source platform and source song id, with title and artists. They are collected when a new plan replaces the old one (option **1**) and when the found songs are added. They are left out of every new plan from that platform, whatever the target. Entries are only added: to un-skip a song, delete its entry from this file. Setting it back to another status in a plan does not remove it.
+    - `data/skipped.json`: Songs you chose to never propose, by source platform and source song id, with title and artists. They are left out of every new plan from that platform, whatever the target. To propose a song again, use Undo or make another choice on the page, or delete its entry from this file and create a new plan (option **1**).
 
 ---
 

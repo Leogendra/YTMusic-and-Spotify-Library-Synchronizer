@@ -1,5 +1,5 @@
 from scripts.utils import UNDERLINED, RESET, Track, build_track_index, is_track_in_index, normalize_track, write_json
-from scripts.plan import match_key, read_matches, write_matches
+from scripts.plan import match_key, read_matches, set_skipped, write_matches
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -74,7 +74,7 @@ def doubt(item):
 
 class Review:
     """
-    Choices made on the page, each one is written to the plan and to the matches file right away
+    Choices made on the page, each one is written to the plan, the matches and the skipped files right away
     """
     def __init__(self, plan, path, target_library):
         self.plan = plan
@@ -180,6 +180,7 @@ class Review:
         with self.lock:
             replaced = self._save_matches(self._judge(items[index], status, selected))
             self.history.append((self._state(index), replaced))
+            set_skipped(self.plan["source"], items[index]["source"], status == "skipped")
             items[index].update(status=status, selected=selected, reviewed=True)
             write_json(self.path, self.plan)
             return self._state(index)
@@ -192,6 +193,7 @@ class Review:
             previous, replaced = self.history.pop()
             self._save_matches(replaced)
             index = previous["index"]
+            set_skipped(self.plan["source"], self.plan["items"][index]["source"], previous["status"] == "skipped")
             self.plan["items"][index].update({key: value for key, value in previous.items() if (key != "index")})
             write_json(self.path, self.plan)
             return previous

@@ -26,21 +26,20 @@ def read_skipped():
     return read_json(SKIPPED_PATH) if os.path.exists(SKIPPED_PATH) else {}
 
 
-def harvest_skipped(plan):
+def set_skipped(source, track, skip):
     """
-    Adds the skipped items of the plan to the skipped file, never removes an entry
+    Adds or removes a song of the skipped file, no write when nothing changes
     """
+    # read again each time, the user can edit the file while the page is open
     skipped = read_skipped()
-    by_id = skipped.setdefault(plan["source"], {})
-    new = {
-        item["source"]["id"]: {"title": item["source"]["title"], "artists": item["source"]["artists"]}
-        for item in plan["items"]
-        if (item["status"] == "skipped") and (item["source"]["id"] not in by_id)
-    }
-    # no write when nothing is new, the file keeps the user's edits as they are
-    if new:
-        by_id.update(new)
-        write_json(SKIPPED_PATH, skipped)
+    by_id = skipped.setdefault(source, {})
+    if (skip == (track["id"] in by_id)):
+        return
+    if skip:
+        by_id[track["id"]] = {"title": track["title"], "artists": track["artists"]}
+    else:
+        del by_id[track["id"]]
+    write_json(SKIPPED_PATH, skipped)
 
 
 def match_key(pair):
@@ -86,10 +85,8 @@ def _recall_choices(plan, track, candidates, matches):
 
 def create_plan(source, target, tracks):
     """
-    Leaves out the tracks skipped in a previous plan, including the one this plan overwrites
+    Leaves out the tracks skipped in a previous review
     """
-    if os.path.exists(plan_path(target)):
-        harvest_skipped(read_json(plan_path(target)))
     skipped = read_skipped().get(source, {})
     kept = [track for track in tracks if (track["id"] not in skipped)]
     if (len(kept) < len(tracks)):
@@ -156,7 +153,6 @@ def apply_plan(client, path):
     Adds the found items in plan order (oldest first), the plan is saved after each batch
     """
     plan = read_json(path)
-    harvest_skipped(plan)
     found = [item for item in plan["items"] if item["status"] == "found"]
     added = 0
 
