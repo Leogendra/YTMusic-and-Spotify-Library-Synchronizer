@@ -148,11 +148,12 @@ def _forget_searches(target, items):
 
 def _recall_searches(plan, searches, matches):
     """
-    Resolves the pending items already searched, without any request
+    Resolves the pending and failed items already searched, without any request
     """
     for item in plan["items"]:
         search = searches.get(plan["target"], {}).get(item["source"]["id"])
-        if (item["status"] == "pending") and search:
+        # a song that could not be added was removed from the searches, so it is searched again
+        if (item["status"] in ("pending", "error")) and search:
             _set_result(item, _judge_results(plan, item["source"], search["results"], matches))
 
 
@@ -202,20 +203,21 @@ def _set_result(item, candidates, error=None):
         item["status"] = "not_found"
 
 
-def resolve_plan(plan, client, path):
+def resolve_plan(plan, client):
     """
-    Searches the pending and failed items on the target, the plan and the results are saved even if interrupted
+    Searches the pending and failed items on the target, the results are saved even if interrupted but not the plan
     """
     matches = read_matches()
     searches = read_searches()
-    _recall_present(plan, matches)
     _recall_searches(plan, searches, matches)
     todo = [item for item in plan["items"] if item["status"] in ("pending", "error")]
+    if not todo:
+        return
+
     counter = f"{CLEAR_LINE}Searching on {PLATFORM_NAMES[plan['target']]}: "
     executor = ThreadPoolExecutor(max_workers=NB_WORKERS)
     try:
-        if todo:
-            print(f"{counter}0/{len(todo)}", end="", flush=True)
+        print(f"{counter}0/{len(todo)}", end="", flush=True)
         futures = {executor.submit(_search, client, item["source"]): item for item in todo}
         for done, future in enumerate(as_completed(futures), start=1):
             item = futures[future]
@@ -228,31 +230,27 @@ def resolve_plan(plan, client, path):
                 print(f"{CLEAR_LINE}{YELLOW}{track['title']} - {', '.join(track['artists'])}: {error}{RESET}")
             print(f"{counter}{done}/{len(todo)}", end="", flush=True)
     finally:
-        if todo:
-            print()
+        print()
         # on Ctrl+C the queued searches are dropped, the running ones end in the background and are not saved
         executor.shutdown(wait=False, cancel_futures=True)
         write_json(SEARCHES_PATH, searches)
-        write_json(path, plan)
 
 
-def recall_choices(plan, path):
+def recall_choices(plan):
     """
-    Applies the choices made since the search, in the review of the other direction
+    Applies the choices made since the plan was saved, in the review of the other direction
     """
     matches = read_matches()
     _recall_present(plan, matches)
     for item in plan["items"]:
         if (item["status"] in ("found", "not_found")) and not item.get("reviewed"):
             _set_result(item, _recall_choices(plan, item["source"], item["candidates"], matches))
-    write_json(path, plan)
 
 
 def count_missing(plan):
     """
     Returns the number of songs left to add, with the ones probably there already until the user confirms them
     """
-    _recall_present(plan, read_matches())
     return sum(item["status"] not in ("added", "skipped") for item in plan["items"])
 
 

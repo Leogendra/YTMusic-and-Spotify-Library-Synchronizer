@@ -13,7 +13,7 @@ load_dotenv()
 REDIRECT_URI = "http://127.0.0.1:5500/callback"
 # (source, target), in the order of the menu
 DIRECTIONS = [("spotify", "ytmusic"), ("ytmusic", "spotify")]
-# beyond this, the menu suggests to fetch the libraries again
+# beyond this, the menu suggests to refresh
 OLD_LIBRARIES = timedelta(days=1)
 
 
@@ -57,10 +57,20 @@ def current_plan(source, target, libraries):
         plan = read_json(path)
         # ISO dates, all in UTC
         if all(plan["created_at"] >= library["fetched_at"] for library in libraries.values()):
+            recall_choices(plan)
             return plan
 
     missing, doubtful = find_missing(libraries[source]["tracks"], libraries[target]["tracks"], *judged_tracks(source, target))
     return create_plan(source, target, missing, doubtful)
+
+
+def search_missing(clients, libraries):
+    """
+    Searches both directions before the menu, so the reviews open right away
+    """
+    for source, target in DIRECTIONS:
+        # only the search results are kept, a plan is saved when the user chooses its direction
+        resolve_plan(current_plan(source, target, libraries), clients[target])
 
 
 def format_age(age):
@@ -82,35 +92,31 @@ def print_menu(libraries, plans):
     age = datetime.now(timezone.utc) - datetime.fromisoformat(min(library["fetched_at"] for library in libraries.values()))
     fetched = f"fetched {format_age(age)}"
     if (age >= OLD_LIBRARIES):
-        fetched = f"{YELLOW}{fetched}, choose 4 to update{RESET}"
+        fetched = f"{YELLOW}{fetched}, choose 4 to refresh{RESET}"
 
     songs = "   ".join(f"{name}: {len(libraries[platform]['tracks'])} songs" for platform, name in PLATFORM_NAMES.items())
     print(f"\n{songs}   ({fetched})\n")
     for number, plan in enumerate(plans, start=1):
         print(f"{number}. {direction_name(plan)}   {count_missing(plan)} missing")
     print("3. Both")
-    print("4. Fetch the libraries again")
-    print("5. Search all songs again")
+    print("4. Refresh        (fetch the libraries, search the new songs)")
+    print("5. Full refresh   (fetch the libraries, search all songs again)")
     print("6. Quit")
 
 
-def synchronize(plans, clients, libraries):
-    """
-    Searches every plan first, so the user waits only once before the reviews
-    """
+def synchronize(source, target, clients, libraries):
+    plan = current_plan(source, target, libraries)
+    path = plan_path(target)
     print()
-    for plan in plans:
-        resolve_plan(plan, clients[plan["target"]], plan_path(plan["target"]))
+    # what is left after search_missing: the failed searches, and the songs told different in a review
+    resolve_plan(plan, clients[target])
+    write_json(path, plan)
 
-    for plan in plans:
-        target = plan["target"]
-        path = plan_path(target)
-        recall_choices(plan, path)
-        print(f"\n{direction_name(plan)}: {describe_plan(plan)}")
-        if review_plan(plan, path, libraries[target]["tracks"]):
-            apply_plan(clients[target], path)
-        else:
-            print(f"Nothing added to {PLATFORM_NAMES[target]}, your choices are saved.")
+    print(f"{direction_name(plan)}: {describe_plan(plan)}")
+    if review_plan(plan, path, libraries[target]["tracks"]):
+        apply_plan(clients[target], path)
+    else:
+        print(f"Nothing added to {PLATFORM_NAMES[target]}, your choices are saved.")
 
 
 def main():
@@ -124,6 +130,7 @@ def main():
         "spotify": SpotifyManager(os.getenv("SPOTIFY_CLIENT_ID"), os.getenv("SPOTIFY_CLIENT_SECRET"), REDIRECT_URI),
     }
     libraries = read_libraries() or fetch_libraries(clients)
+    search_missing(clients, libraries)
 
     while True:
         # read again each time, a review changes the choices that the other direction depends on
@@ -132,9 +139,10 @@ def main():
 
         choice = input("\nEnter your choice: ").strip()
         if (choice in ("1", "2")):
-            synchronize([plans[int(choice) - 1]], clients, libraries)
+            synchronize(*DIRECTIONS[int(choice) - 1], clients, libraries)
         elif (choice == "3"):
-            synchronize(plans, clients, libraries)
+            for source, target in DIRECTIONS:
+                synchronize(source, target, clients, libraries)
         elif (choice in ("4", "5")):
             try:
                 # also for 5: the songs added since the last fetch would be searched and added twice
@@ -143,6 +151,8 @@ def main():
                     clear_searches()
             except Exception as e:
                 print(f"{RED}{e}{RESET}\nThe previous libraries are kept.")
+            else:
+                search_missing(clients, libraries)
         elif (choice == "6"):
             break
         else:
