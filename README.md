@@ -1,6 +1,6 @@
 # YTMusic and Spotify Library Synchronizer
 
-**YTMusic and Spotify Library Synchronizer** is a tool that allows you to sync your liked songs between Spotify and YouTube Music. It supports synchronization in both directions and automatically checks for duplicates.
+**YTMusic and Spotify Library Synchronizer** is a tool that allows you to sync your liked songs on Spotify with your library on YouTube Music. It supports synchronization in both directions and automatically checks for duplicates.
 
 ## Disclaimer
 This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) and [Spotify Web API](https://developer.spotify.com/documentation/web-api).  Due to the independent nature of the APIs used, the search functionality may not always be accurate. As a result, some songs might not be found or added during synchronization.
