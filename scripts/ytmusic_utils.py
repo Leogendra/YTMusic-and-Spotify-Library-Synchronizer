@@ -1,7 +1,8 @@
 from scripts.utils import Track, Candidate, search_title, rank_candidates
-from ytmusicapi import YTMusic
+from ytmusicapi import YTMusic, setup
 import threading
-import json
+import requests
+import os
 
 
 
@@ -18,42 +19,52 @@ class YTMusicManager:
 
 
     def get_browser_auth(self, auth_file):
-        try:
-            with open(auth_file, "r", encoding="utf-8") as file:
-                browser_token = json.load(file)
-                if (browser_token["Cookie"] != "YOUR_COOKIE") and (browser_token["Authorization"] != ""):
-                    self.ytmusic = YTMusic(auth_file)
-                    account_name = self._check_auth(auth_file)
-                    print(f"YTMusic token is valid ({account_name}).")
-                    return
+        if os.path.exists(auth_file):
+            try:
+                self._connect(auth_file)
+                return
+            except (requests.ConnectionError, requests.Timeout):
+                # the session may still be valid, new headers would not help
+                raise
+            except Exception as e:
+                print(f"YTMusic refused {auth_file} ({type(e).__name__}: {e}).")
 
-        except FileNotFoundError:
-            default_browser_settings = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:72.0) Gecko/20100101 Firefox/72.0",
-                "Accept": "*/*",
-                "Accept-Language": "en-US,en;q=0.5",
-                "Content-Type": "application/json",
-                "X-Goog-AuthUser": "0",
-                "x-origin": "https://music.youtube.com",
-                "Authorization": "YOUR_AUTHORIZATION",
-                "Cookie" : "YOUR_COOKIE"
-            }
-            with open(auth_file, "w", encoding="utf-8") as file:
-                json.dump(default_browser_settings, file, indent=4)
-
-        print(f"Please fill in the {auth_file} file with your cookie.")
-        exit(0)
+        while self.ytmusic is None:
+            try:
+                self._setup(auth_file)
+                self._connect(auth_file)
+            except (requests.ConnectionError, requests.Timeout, EOFError):
+                # EOFError: no terminal to answer, asking again would loop forever
+                raise
+            except Exception as e:
+                print(f"YTMusic setup failed ({type(e).__name__}: {e}).")
 
 
-    def _check_auth(self, auth_file):
+    def _setup(self, auth_file):
+        # a file and not a terminal paste: Linux cuts terminal lines at 4095 characters, a cookie can be longer
+        headers_file = os.path.join(os.path.dirname(auth_file), "headers.txt")
+        with open(headers_file, "a", encoding="utf-8"):
+            pass
+
+        print(f"\nPaste the request headers of a music.youtube.com /browse request in {headers_file} (see README).")
+        input("Save the file, then press Enter: ")
+
+        with open(headers_file, "r", encoding="utf-8-sig") as file:
+            headers_raw = file.read().strip()
+        # setup() asks for a terminal paste when it gets an empty string
+        if not headers_raw:
+            raise ValueError(f"{headers_file} is empty")
+
+        setup(auth_file, headers_raw)
+        os.remove(headers_file)
+
+
+    def _connect(self, auth_file):
+        ytmusic = YTMusic(auth_file)
         # library calls silently return [] on a logged-out session, the account menu raises instead
-        try:
-            return self.ytmusic.get_account_info()["accountName"]
-        except Exception as e:
-            raise RuntimeError(
-                f"YTMusic authentication failed ({type(e).__name__}: {e}).\n"
-                f"Refresh the headers in {auth_file} from a new music.youtube.com request."
-            ) from e
+        account_name = ytmusic.get_account_info()["accountName"]
+        self.ytmusic = ytmusic
+        print(f"YTMusic token is valid ({account_name}).")
 
 
     def _thread_ytmusic(self):

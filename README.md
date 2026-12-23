@@ -25,11 +25,15 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
    ```
     The app now uses the Authorization Code flow with PKCE. The `SPOTIFY_CLIENT_SECRET` can be omitted for public clients, but keeping it is fine for confidential clients.
    
-1. To setup the connection to your YTMusic account, first run the script `python main.py`, it will generate a `browser.json` file in the `tokens/` directory.
+1. Run the script `python main.py`. It creates an empty `tokens/headers.txt` file and waits.
 
-1. To obtain your Cookie and Authorization, go to `https://music.youtube.com/` and log in with your account. Then press `F12` to open the Developer Tools, go to the `Network` tab, and filter (at the top) with `/browse`. Refresh the page and look for the `browse?ctoken=` request, click on it, and go to the `Request headers` section, and copy your `Cookie` and `Authorization` values into the `browser.json` file.
+1. Go to `https://music.youtube.com/` and log in with your account. Press `F12` to open the Developer Tools, go to the `Network` tab, and filter (at the top) with `/browse`. Refresh the page, or scroll down if no request shows, and pick a `browse` request with method `POST` and status `200`. Copy its request headers:
+    - **Firefox**: right click on the request > `Copy Value` > `Copy Request Headers`.
+    - **Chrome/Edge**: click on the request, then in `Headers` > `Request Headers`, select and copy everything from `accept` to the end of the section.
 
-1. Run the script `python main.py` again to connect to your Spotify account.
+1. Paste them in `tokens/headers.txt`, save the file, and press Enter in the terminal. The script writes `tokens/browser.json` and deletes `headers.txt`. Both hold your session cookie, never share them.
+
+1. The script then connects to your Spotify account.
 
 1. An URL is generated. Open the URL in your browser, it should redirect you to another URL starting with `http://127.0.0.1:5500/callback?code=`. Copy the code after `?code=`, and paste it into the terminal. A refresh token is stored so the script can renew access automatically.
 
@@ -81,12 +85,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
 ---
 
 ## **Troubleshooting**
-If you encounter the following error:
-```
-ytmusicapi.exceptions.YTMusicServerError: Server returned HTTP 401: Unauthorized.
-You must be signed in to perform this operation.
-```
-Your YTMusic token must be invalid or expired. To fix this, update the `browser.json` file with the new `Cookie` and `Authorization` values.
+If your YTMusic session has expired, the script says that YTMusic refused `tokens/browser.json` and asks for new headers. Follow the YTMusic setup steps above again.
 
 ---
 

@@ -40,6 +40,8 @@ if __name__ == "__main__":
 
     create_folder("data/")
     create_folder("tokens/")
+    # session cookies and tokens, no effect on Windows
+    os.chmod("tokens/", 0o700)
 
     ytmusic = YTMusicManager()
     spotify = SpotifyManager(client_id, client_secret, redirect_uri)
