@@ -15,7 +15,7 @@ SURE_DURATION_MS = 1000
 # an annotation with one of these words names a version: "(Sped Up)", " - Gravagerz Version"
 RECORDING_WORDS = set(
     "remix instrumental inst live sped speed slowed nightcore acoustic acoustique demo orchestral cover karaoke reprise stripped "
-    "unplugged lofi rework vip dub parody hardstyle techno piano reverb looped cinematic bit epic".split()
+    "unplugged session sessions lofi rework vip dub parody hardstyle techno piano reverb looped cinematic bit epic".split()
 )
 # same recording with another length, a different song only if the durations differ too
 LENGTH_WORDS = set("edit extended radio single club".split())
@@ -144,7 +144,7 @@ def find_version(title) -> Version:
 
 
 def unknown_annotations(title):
-    # "(Spin Session)" can be another version or only a subtitle
+    # "(A Colors Show)" can be another version or only a subtitle
     unknown = set()
     for annotation in annotations(title):
         words = annotation_words(annotation)
