@@ -1,5 +1,6 @@
-from scripts.utils import RED, GREEN, YELLOW, RESET, write_json, read_json, now_iso
+from scripts.utils import CLEAR_LINE, PLATFORM_NAMES, RED, YELLOW, RESET, write_json, read_json, now_iso
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import Counter
 import os
 
 PLAN_PATH = "data/plan_to_{}.json"
@@ -16,6 +17,15 @@ NB_WORKERS = 5
 # their status: present (same song) | pending (other song, searched the next time the plan is resolved)
 # item status: pending -> found | not_found | error, found -> added | error, skipped is set in the review
 # a found item adds candidates[selected]
+STATUS_LABELS = {
+    "added": "added",
+    "found": "ready to add",
+    "not_found": "not found",
+    "pending": "missing (not searched yet)",
+    "error": "failed (to search again)",
+    "present": "probably there already",
+    "skipped": "skipped",
+}
 
 
 
@@ -81,11 +91,14 @@ def _recall_choices(plan, track, candidates, matches):
             continue
         rejected_by = candidate["comparison"]["rejected_by"]
         if not match["same"]:
-            rejected_by.append("refused")
+            candidate["chosen"] = False
+            if ("refused" not in rejected_by):
+                rejected_by.append("refused")
         elif (candidate["add_ref"] is not None):
             rejected_by.clear()
             candidate["chosen"] = True
-    return sorted(candidates, key=lambda candidate: (not candidate["chosen"], "refused" in candidate["comparison"]["rejected_by"]))
+    # plans written before the choices were remembered have no "chosen"
+    return sorted(candidates, key=lambda candidate: (not candidate.get("chosen", False), "refused" in candidate["comparison"]["rejected_by"]))
 
 
 def _recall_present(plan, matches):
@@ -111,13 +124,12 @@ def create_plan(source, target, missing, doubtful):
     items = [{"source": track, "status": "pending"} for track in missing]
     items += [{"source": track, "status": "present", "in_library": True, "candidates": candidates} for track, candidates in doubtful]
     kept = [item for item in items if (item["source"]["id"] not in skipped)]
-    if (len(kept) < len(items)):
-        print(f"{len(items) - len(kept)} skipped songs left out, see {SKIPPED_PATH}.")
 
     return {
         "source": source,
         "target": target,
         "created_at": now_iso(),
+        "left_out": len(items) - len(kept),
         "items": kept,
     }
 
@@ -130,22 +142,18 @@ def _search(client, track):
         return [], e
 
 
-def _set_result(item, candidates, error):
-    """
-    Updates the item status and returns the colored result to print
-    """
+def _set_result(item, candidates, error=None):
     for key in ("candidates", "selected", "reviewed", "error", "in_library"):
         item.pop(key, None)
 
     if (error is not None):
         item.update(status="error", error=str(error))
-        return f"{YELLOW}Error: {error}{RESET}"
+        return
     item["candidates"] = candidates
     if candidates and not candidates[0]["comparison"]["rejected_by"]:
         item.update(status="found", selected=0)
-        return f"{GREEN}Found!{RESET}"
-    item["status"] = "not_found"
-    return f"{RED}Not found{RESET}"
+    else:
+        item["status"] = "not_found"
 
 
 def resolve_plan(plan, client, path):
@@ -155,20 +163,46 @@ def resolve_plan(plan, client, path):
     matches = read_matches()
     _recall_present(plan, matches)
     todo = [item for item in plan["items"] if item["status"] in ("pending", "error")]
+    counter = f"{CLEAR_LINE}Searching on {PLATFORM_NAMES[plan['target']]}: "
     executor = ThreadPoolExecutor(max_workers=NB_WORKERS)
     try:
+        if todo:
+            print(f"{counter}0/{len(todo)}", end="", flush=True)
         futures = {executor.submit(_search, client, item["source"]): item for item in todo}
         for done, future in enumerate(as_completed(futures), start=1):
             item = futures[future]
             track = item["source"]
             candidates, error = future.result()
             candidates = _recall_choices(plan, track, candidates, matches)[:CANDIDATES_KEPT]
-            result = _set_result(item, candidates, error)
-            print(f"[{plan['target']}] {done}/{len(todo)}: {track['title']} - {', '.join(track['artists'])} {result}", flush=True)
+            _set_result(item, candidates, error)
+            if (error is not None):
+                print(f"{CLEAR_LINE}{YELLOW}{track['title']} - {', '.join(track['artists'])}: {error}{RESET}")
+            print(f"{counter}{done}/{len(todo)}", end="", flush=True)
     finally:
+        if todo:
+            print()
         # on Ctrl+C the queued searches are dropped, the running ones end in the background and are not saved
         executor.shutdown(wait=False, cancel_futures=True)
         write_json(path, plan)
+
+
+def recall_choices(plan, path):
+    """
+    Applies the choices made since the search, in the review of the other direction
+    """
+    matches = read_matches()
+    _recall_present(plan, matches)
+    for item in plan["items"]:
+        if (item["status"] in ("found", "not_found")) and not item.get("reviewed"):
+            _set_result(item, _recall_choices(plan, item["source"], item["candidates"], matches))
+    write_json(path, plan)
+
+
+def describe_plan(plan):
+    counts = Counter(item["status"] for item in plan["items"])
+    # plans written before "left_out" do not have it
+    counts["skipped"] += plan.get("left_out", 0)
+    return ", ".join(f"{counts[status]} {label}" for status, label in STATUS_LABELS.items() if counts[status]) or "nothing to add"
 
 
 def apply_plan(client, path):
@@ -176,6 +210,7 @@ def apply_plan(client, path):
     Adds the found items in plan order (oldest first), the plan is saved after each batch
     """
     plan = read_json(path)
+    name = PLATFORM_NAMES[plan["target"]]
     found = [item for item in plan["items"] if item["status"] == "found"]
     added = failed = 0
 
@@ -184,7 +219,7 @@ def apply_plan(client, path):
         try:
             results = client.add([item["candidates"][item["selected"]]["add_ref"] for item in batch])
         except Exception as e:
-            print(f"{RED}Error while adding to {plan['target']}: {e}{RESET}")
+            print(f"{RED}Error while adding to {name}: {e}{RESET}")
             for item in batch:
                 item.update(status="error", error=str(e))
             failed += len(batch)
@@ -193,11 +228,11 @@ def apply_plan(client, path):
                 if is_added:
                     item["status"] = "added"
                 else:
-                    item.update(status="error", error=f"{plan['target']} refused to add this song")
+                    item.update(status="error", error=f"{name} refused to add this song")
             added += sum(results)
             failed += len(batch) - sum(results)
         write_json(path, plan)
 
-    print(f"{added} songs added to {plan['target']}.")
+    print(f"{added} songs added to {name}.")
     if failed:
-        print(f"{YELLOW}{failed} songs not added, resume the plan to search them again.{RESET}")
+        print(f"{YELLOW}{failed} songs not added, choose the same option again to search them again.{RESET}")

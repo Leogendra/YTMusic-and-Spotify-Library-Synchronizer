@@ -273,7 +273,7 @@ function renderDetail() {
                 criterion("Album (not blocking)", albumsKnown ? `${Math.floor(candidate.album_score)}%` : "Unknown", false)),
             el("p", {
                 className: `verdict ${rejected.length || isOther(current) ? "bad" : "ok"}`,
-                textContent: isOther(current) ? "Different songs: this one will be searched the next time you run the script."
+                textContent: isOther(current) ? "Different songs: this one will be searched the next time you choose this direction in the menu."
                     : current.in_library ? "Both are in your libraries and look like the same song, so nothing will be added."
                     : candidate.chosen ? "You accepted it in an earlier review."
                     : blocks("refused") ? "You refused it in an earlier review."

@@ -1,14 +1,20 @@
-from scripts.utils import UNDERLINED, RESET, write_json, read_json, now_iso, find_missing
-from scripts.plan import plan_path, judged_tracks, create_plan, resolve_plan, apply_plan
+from scripts.utils import PLATFORM_NAMES, RED, YELLOW, RESET, write_json, read_json, now_iso, find_missing
+from scripts.plan import plan_path, judged_tracks, create_plan, resolve_plan, recall_choices, describe_plan, apply_plan
 from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
 from concurrent.futures import ThreadPoolExecutor
-from collections import Counter
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 import os
 
 load_dotenv()
+
+REDIRECT_URI = "http://127.0.0.1:5500/callback"
+# (source, target), in the order of the menu
+DIRECTIONS = [("spotify", "ytmusic"), ("ytmusic", "spotify")]
+# beyond this, the menu suggests to fetch the libraries again
+OLD_LIBRARIES = timedelta(days=1)
 
 
 
@@ -17,96 +23,127 @@ def library_path(platform):
     return f"data/library_{platform}.json"
 
 
-def save_library(platform, tracks):
-    write_json(library_path(platform), {
-        "platform": platform,
-        "fetched_at": now_iso(),
-        "tracks": tracks,
-    })
+def read_libraries():
+    """
+    Returns the libraries of the last fetch by platform, None if one is missing
+    """
+    if not all(os.path.exists(library_path(platform)) for platform in PLATFORM_NAMES):
+        return None
+    return {platform: read_json(library_path(platform)) for platform in PLATFORM_NAMES}
 
 
-def read_library(platform):
-    # the user can resume a plan after deleting the library file
-    return read_json(library_path(platform))["tracks"] if os.path.exists(library_path(platform)) else None
+def fetch_libraries(clients):
+    print("\nFetching the liked songs from Spotify and the library songs from YTMusic...", flush=True)
+    # the clients share no state, Spotify stays in the main thread so Ctrl+C stops its retries
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        ytmusic_songs = executor.submit(clients["ytmusic"].get_library_songs)
+        spotify_songs = clients["spotify"].get_liked_songs()
+    tracks = {"spotify": spotify_songs, "ytmusic": ytmusic_songs.result()}
+
+    # nothing is written unless both succeed, the plans need two libraries of the same date
+    fetched_at = now_iso()
+    libraries = {platform: {"platform": platform, "fetched_at": fetched_at, "tracks": tracks[platform]} for platform in PLATFORM_NAMES}
+    for platform, library in libraries.items():
+        write_json(library_path(platform), library)
+    return libraries
 
 
-if __name__ == "__main__":
+def current_plan(source, target, libraries):
+    """
+    Returns the saved plan, or a new one if the libraries were fetched since
+    """
+    path = plan_path(target)
+    if os.path.exists(path):
+        plan = read_json(path)
+        # ISO dates, all in UTC
+        if all(plan["created_at"] >= library["fetched_at"] for library in libraries.values()):
+            return plan
 
-    client_id = os.getenv('SPOTIFY_CLIENT_ID')
-    client_secret = os.getenv('SPOTIFY_CLIENT_SECRET')
-    redirect_uri = "http://127.0.0.1:5500/callback"
+    missing, doubtful = find_missing(libraries[source]["tracks"], libraries[target]["tracks"], *judged_tracks(source, target))
+    return create_plan(source, target, missing, doubtful)
 
+
+def format_age(age):
+    minutes = int(age.total_seconds() // 60)
+    if (minutes < 1):
+        return "just now"
+    if (minutes < 60):
+        return f"{minutes}min ago"
+    if (minutes < 24 * 60):
+        return f"{minutes // 60}h ago"
+    return f"{minutes // (24 * 60)}d ago"
+
+
+def direction_name(plan):
+    return f"{PLATFORM_NAMES[plan['source']]} -> {PLATFORM_NAMES[plan['target']]}"
+
+
+def print_menu(libraries, plans):
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(min(library["fetched_at"] for library in libraries.values()))
+    fetched = f"fetched {format_age(age)}"
+    if (age >= OLD_LIBRARIES):
+        fetched = f"{YELLOW}{fetched}, choose 4 to update{RESET}"
+
+    songs = "   ".join(f"{name}: {len(libraries[platform]['tracks'])} songs" for platform, name in PLATFORM_NAMES.items())
+    print(f"\n{songs}   ({fetched})\n")
+    for number, plan in enumerate(plans, start=1):
+        print(f"{number}. {direction_name(plan)}   {describe_plan(plan)}")
+    print("3. Both")
+    print("4. Fetch the libraries again")
+    print("5. Quit")
+
+
+def synchronize(plans, clients, libraries):
+    """
+    Searches every plan first, so the user waits only once before the reviews
+    """
+    print()
+    for plan in plans:
+        resolve_plan(plan, clients[plan["target"]], plan_path(plan["target"]))
+
+    for plan in plans:
+        target = plan["target"]
+        path = plan_path(target)
+        recall_choices(plan, path)
+        print(f"\n{direction_name(plan)}: {describe_plan(plan)}")
+        if review_plan(plan, path, libraries[target]["tracks"]):
+            apply_plan(clients[target], path)
+        else:
+            print(f"Nothing added to {PLATFORM_NAMES[target]}, your choices are saved.")
+
+
+def main():
     os.makedirs("data/", exist_ok=True)
     os.makedirs("tokens/", exist_ok=True)
     # session cookies and tokens, no effect on Windows
     os.chmod("tokens/", 0o700)
 
-    ytmusic = YTMusicManager()
-    spotify = SpotifyManager(client_id, client_secret, redirect_uri)
-    clients = {"spotify": spotify, "ytmusic": ytmusic}
-    directions = []
+    clients = {
+        "ytmusic": YTMusicManager(),
+        "spotify": SpotifyManager(os.getenv("SPOTIFY_CLIENT_ID"), os.getenv("SPOTIFY_CLIENT_SECRET"), REDIRECT_URI),
+    }
+    libraries = read_libraries() or fetch_libraries(clients)
 
-    print("\nChoose an option:")
-    print("1. Synchronise Spotify -> YTMusic")
-    print("2. Synchronise YTMusic -> Spotify")
-    print("3. Synchronise both")
-    
-    choice = input("Enter your choice: ")
-    if (choice not in ["1", "2", "3"]):
-        print("Invalid choice.")
-        exit(1)
+    while True:
+        # read again each time, a review changes the choices that the other direction depends on
+        plans = [current_plan(source, target, libraries) for source, target in DIRECTIONS]
+        print_menu(libraries, plans)
 
-    print()
-    if (choice in ["1", "3"]):
-        directions.append(("spotify", "ytmusic"))
-
-    if (choice in ["2", "3"]):
-        directions.append(("ytmusic", "spotify"))
-
-    print("\nChoose an option:")
-    print("1. Retrieve from your librairies/likes")
-    print(f"2. Resume the {UNDERLINED}data/plan_to_ytmusic.json{RESET} and {UNDERLINED}data/plan_to_spotify.json{RESET} files")
-    
-    choice = input("Enter your choice: ")
-    if (choice not in ["1", "2"]):
-        print("Invalid choice.")
-        exit(1)
-
-    print()
-    plans = {}
-    if (choice == "1"):
-        print("Fetching library songs from YTMusic and liked songs from Spotify...", flush=True)
-        # the clients share no state, Spotify stays in the main thread so Ctrl+C stops its retries
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            ytmusic_songs = executor.submit(ytmusic.get_library_songs)
-            spotify_songs = spotify.get_liked_songs()
-        libraries = {"ytmusic": ytmusic_songs.result(), "spotify": spotify_songs}
-
-        for platform, tracks in libraries.items():
-            print(f"Found {len(tracks)} songs on {platform}.")
-            save_library(platform, tracks)
-
-        for source, target in directions:
-            missing, doubtful = find_missing(libraries[source], libraries[target], *judged_tracks(source, target))
-            plans[target] = create_plan(source, target, missing, doubtful)
-            counts = Counter(item["status"] for item in plans[target]["items"])
-            print(f"Found {counts['pending']} songs to add to {target}, and {counts['present']} probably there already, to check.")
-
-    if (choice == "2"):
-        for _, target in directions:
-            if os.path.exists(plan_path(target)):
-                plans[target] = read_json(plan_path(target))
-            else:
-                print(f"{plan_path(target)} not found, retrieve from your libraries first.")
-
-    for target, plan in plans.items():
-        print()
-        resolve_plan(plan, clients[target], plan_path(target))
-
-        counts = Counter(item["status"] for item in plan["items"])
-        print(f"\n{target}: " + ", ".join(f"{count} {status}" for status, count in counts.items()))
-
-        if review_plan(plan, plan_path(target), read_library(target)):
-            apply_plan(clients[target], plan_path(target))
+        choice = input("\nEnter your choice: ").strip()
+        if (choice in ("1", "2")):
+            synchronize([plans[int(choice) - 1]], clients, libraries)
+        elif (choice == "3"):
+            synchronize(plans, clients, libraries)
+        elif (choice == "4"):
+            try:
+                libraries = fetch_libraries(clients)
+            except Exception as e:
+                print(f"{RED}{e}{RESET}\nThe previous libraries are kept.")
+        elif (choice == "5"):
+            break
         else:
-            print(f"Nothing added to {target}, your choices are saved in {UNDERLINED}{plan_path(target)}{RESET}.")
+            print("Invalid choice.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,4 @@
-from scripts.utils import YELLOW, RESET, Track, Candidate, search_title, rank_candidates
+from scripts.utils import CLEAR_LINE, YELLOW, RESET, Track, Candidate, search_title, rank_candidates
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.parse
 import requests
@@ -283,7 +283,7 @@ class SpotifyManager:
                 return response
             retries += 1
             reason = "connection error" if (response is None) else f"HTTP {response.status_code}"
-            print(f"{YELLOW}Spotify {reason}, retrying in {delay} s ({retries}/{MAX_RETRIES}){RESET}", flush=True)
+            print(f"{CLEAR_LINE}{YELLOW}Spotify {reason}, retrying in {delay} s ({retries}/{MAX_RETRIES}){RESET}", flush=True)
             time.sleep(delay)
 
 

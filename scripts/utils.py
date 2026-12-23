@@ -28,10 +28,13 @@ NEUTRAL_WORDS = set(
 
 # ANSI codes for the terminal
 RED = "\033[91m"
-GREEN = "\033[92m"
 YELLOW = "\033[93m"
 UNDERLINED = "\033[4m"
 RESET = "\033[0m"
+# back to the start of the line and erase it, for the search counter
+CLEAR_LINE = "\r\033[K"
+
+PLATFORM_NAMES = {"spotify": "Spotify", "ytmusic": "YTMusic"}
 
 
 class Track(TypedDict):

@@ -50,16 +50,19 @@ Python 3.10 or newer is required.
     python main.py
     ```
 
-1. **Available options:**
-    - Choose an option when prompted:
-        - **1**: Sync Spotify likes to YTMusic library
-        - **2**: Sync YTMusic library to Spotify likes
-        - **3**: Sync in both directions.
+1. **Choose in the menu:** the first run fetches both libraries, then the menu shows how many songs each direction has to add, and comes back after each choice.
+    ```
+    Spotify: 727 songs   YTMusic: 796 songs   (fetched 2h ago)
 
-    - Choose an option for retrieving the liked songs:
-        - **1**: Retrieve songs from Spotify/YTMusic likes/library.
-        - **2**: Resume the `data/plan_to_spotify.json`/`data/plan_to_ytmusic.json` plans from the last run.
-  
+    1. Spotify -> YTMusic   150 ready to add, 70 not found
+    2. YTMusic -> Spotify   294 missing (not searched yet), 11 probably there already
+    3. Both
+    4. Fetch the libraries again
+    5. Quit
+    ```
+    - **1** and **2** search the missing songs of one direction, or resume where you left off. **3** searches both directions first, then opens one review after the other.
+    - The libraries are kept in `data/` and only fetched again with **4**. Use it when you liked or removed songs since the displayed date. It starts new plans, so the songs are searched again, but your review choices are remembered.
+
     - Missing songs are searched on the target platform by title and artist (then in their album on YTMusic, whose song search leaves out many songs that have an official video), and the result is saved in a plan before anything is added. A review page then opens in your browser, see below.
 
 1. **Review the matches:** the page runs on your computer only, and the script waits for it. Its link is also printed in the terminal.
@@ -67,26 +70,26 @@ Python 3.10 or newer is required.
         - **To check**: matches accepted without being identical, then results refused by a single criterion, then songs already in both libraries but not identical. Start here.
         - **Not found**: no close result. The best refused ones are still listed.
         - **Sure**: same title, version and artists, durations within 1 second, or a match you accepted in an earlier review.
-        - **Not searched**: the search failed. Resume the plan to search again.
+        - **Not searched**: the search failed. Choose the same direction again to retry.
     - Each pair shows the title, artists, duration and album comparison. The criteria that refused it are in red, and the words that differ are highlighted. A heart shows on which platform the song is already liked (a song in your YTMusic library counts as liked), hover it for the date on Spotify.
     - Accepted matches are added unless you change them, even if you did not review them.
     - Shortcuts: `A` add this one, `R` none of them, `S` never propose this song, `U` undo, `1` to `5` view another result, `O` / `P` listen to the source / the result, up and down arrows to move.
-    - For a song already in both libraries, `A` means **Same song** and `R` means **Different songs**. Nothing is added right away: a different song is searched the next time you run the script, with option **1** or **2**.
-    - **Add N songs** adds them, oldest first. **Close without adding** adds nothing. Every choice is saved as you go, so option **2** resumes where you left off.
+    - For a song already in both libraries, `A` means **Same song** and `R` means **Different songs**. Nothing is added right away: a different song is searched the next time you choose this direction in the menu.
+    - **Add N songs** adds them, oldest first. **Close without adding** adds nothing. Every choice is saved as you go: choose the same direction again to resume where you left off.
     - Your choices are also remembered for the next plans, in both directions. **Add this one** means that the two songs are the same: neither is proposed again while both are in your libraries. If you remove one of them, it is proposed again under **Sure**, use **Never propose this song** to stop it. **None of them** refuses all the listed results: they are never added by default again, but stay listed under **Not found**. The song is still searched in each new plan, in case a better result appears.
 
 1. **Generated files:**
     - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration and (Spotify only) added date.
     - `data/plan_to_*.json`: Songs missing from each platform, oldest first, then the ones already there but to check (`in_library`). Each item has a `status`:
-        - `pending`: not searched yet (the run was interrupted, or you chose "Different songs").
+        - `pending`: not searched yet (the search was interrupted, or you chose "Different songs").
         - `present`: probably in the library already, nothing to add.
         - `found`: the result number `selected` (from 0) of `candidates` will be added.
         - `not_found`: no search result matched, or you refused them all.
-        - `error`: the search or the add failed, see `error`. It is searched again when the plan is resumed.
+        - `error`: the search or the add failed, see `error`. It is searched again the next time you choose this direction.
         - `skipped`: set with "Never propose this song", never added.
         - `added`: done, never added again.
     - `data/matches.json`: Pairs you accepted (`"same": true`) or refused (`"same": false`) on the review page. To forget a choice, use Undo on the page, make another choice, or delete its entry from this file.
-    - `data/skipped.json`: Songs you chose to never propose, by source platform and source song id, with title and artists. They are left out of every new plan from that platform, whatever the target. To propose a song again, use Undo or make another choice on the page, or delete its entry from this file and create a new plan (option **1**).
+    - `data/skipped.json`: Songs you chose to never propose, by source platform and source song id, with title and artists. They are left out of every new plan from that platform, whatever the target. To propose a song again, use Undo or make another choice on the page, or delete its entry from this file, then fetch the libraries again (**4**).
 
 ---
 
