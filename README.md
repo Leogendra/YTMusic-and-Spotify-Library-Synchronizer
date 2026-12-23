@@ -60,7 +60,7 @@ Python 3.10 or newer is required.
         - **1**: Retrieve songs from Spotify/YTMusic likes/library.
         - **2**: Resume the `data/plan_to_spotify.json`/`data/plan_to_ytmusic.json` plans from the last run.
   
-    - Missing songs are searched on the target platform by title and artist, and the result is saved in a plan before anything is added. A review page then opens in your browser, see below.
+    - Missing songs are searched on the target platform by title and artist (then in their album on YTMusic, whose song search leaves out many songs that have an official video), and the result is saved in a plan before anything is added. A review page then opens in your browser, see below.
 
 1. **Review the matches:** the page runs on your computer only, and the script waits for it. Its link is also printed in the terminal.
     - Songs are sorted in tabs:

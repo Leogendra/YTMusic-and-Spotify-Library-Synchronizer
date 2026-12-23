@@ -9,6 +9,8 @@ import os
 
 class YTMusicManager:
     ADD_BATCH_SIZE = 50
+    # the right album is often second or third, after a remix or another edition
+    ALBUMS_CHECKED = 3
 
 
     def __init__(self, auth_file="tokens/browser.json"):
@@ -124,7 +126,41 @@ class YTMusicManager:
             (self._to_track(result), (result.get("feedbackTokens") or {}).get("add"))
             for result in search_results
         ]
-        return rank_candidates(track, results)
+        candidates = rank_candidates(track, results)
+        if candidates and not candidates[0]["comparison"]["rejected_by"]:
+            return candidates
+        return self._search_albums(track, results)
+
+
+    def _search_albums(self, track: Track, results: list[tuple[Track, str | None]]) -> list[Candidate]:
+        """
+        Completes the song results with the tracks of the closest albums, stops at the first accepted track
+        """
+        # the songs filter leaves out many songs that have an official video, their album still lists them
+        candidates = rank_candidates(track, results)
+        if not (track.get("album") and track["artists"]):
+            return candidates
+
+        ytmusic = self._thread_ytmusic()
+        known_ids = {result["id"] for result, _ in results}
+        albums = ytmusic.search(f"{track['album']} {track['artists'][0]}", filter="albums")
+        for album_result in albums[:self.ALBUMS_CHECKED]:
+            try:
+                album = ytmusic.get_album(album_result["browseId"])
+            except (KeyError, IndexError):
+                # ytmusicapi cannot parse some album pages, the other results stay valid
+                continue
+            for song in album["tracks"]:
+                # unavailable tracks have no id
+                if song["videoId"] and (song["videoId"] not in known_ids):
+                    known_ids.add(song["videoId"])
+                    # an album page gives the album as a string and no cover on its tracks
+                    song = {**song, "album": {"name": album["title"]}, "thumbnails": album.get("thumbnails")}
+                    results.append((self._to_track(song), (song.get("feedbackTokens") or {}).get("add")))
+            candidates = rank_candidates(track, results)
+            if candidates and not candidates[0]["comparison"]["rejected_by"]:
+                break
+        return candidates
 
 
     def add(self, feedback_tokens):
