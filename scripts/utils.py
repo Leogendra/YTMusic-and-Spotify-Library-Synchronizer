@@ -47,6 +47,11 @@ class Track(TypedDict):
     cover: str | None  # image URL
 
 
+class LibraryTrack(Track):
+    playable: bool  # False once the platform withdrew the song
+    remove_ref: str | None  # what the platform needs to remove the song, only set if it is not playable
+
+
 class Version(NamedTuple):
     recording: frozenset[str]  # {"diplo", "remix"}, empty for the original
     length: frozenset[str]  # {"extended"}

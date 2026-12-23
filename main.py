@@ -73,6 +73,57 @@ def search_missing(clients, libraries):
         resolve_plan(current_plan(source, target, libraries), clients[target])
 
 
+def unplayable_songs(library):
+    # the libraries fetched by an older version do not have "playable"
+    return [track for track in library["tracks"] if not track.get("playable", True)]
+
+
+def remove_unplayable(clients, libraries):
+    """
+    Removes the songs that their own platform cannot play anymore, once the user has seen the list
+    """
+    for source, target in DIRECTIONS:
+        name = PLATFORM_NAMES[source]
+        songs = unplayable_songs(libraries[source])
+        if not songs:
+            print(f"\n{name}: every song can be played.")
+            continue
+
+        missing, _ = find_missing(songs, libraries[target]["tracks"], *judged_tracks(source, target))
+        missing_ids = {track["id"] for track in missing}
+        print(f"\n{name}: {len(songs)} songs cannot be played anymore")
+        for track in songs:
+            note = f"   {YELLOW}(not in your {PLATFORM_NAMES[target]} library){RESET}" if (track["id"] in missing_ids) else ""
+            print(f"  {track['title']} - {', '.join(track['artists'])}{note}")
+
+        if (input(f"Remove these {len(songs)} songs from {name}? This cannot be undone. [y/N]: ").strip().lower() != "y"):
+            print("Nothing removed.")
+            continue
+        removed_ids = remove_songs(clients[source], songs)
+        print(f"{len(removed_ids)} songs removed from {name}.")
+        if (len(removed_ids) < len(songs)):
+            print(f"{YELLOW}{len(songs) - len(removed_ids)} songs not removed, remove them on {name}.{RESET}")
+        libraries[source]["tracks"] = [track for track in libraries[source]["tracks"] if (track["id"] not in removed_ids)]
+        write_json(library_path(source), libraries[source])
+
+
+def remove_songs(client, songs):
+    """
+    Returns the ids of the songs removed
+    """
+    removable = [track for track in songs if track["remove_ref"]]
+    removed_ids = set()
+    for start in range(0, len(removable), client.BATCH_SIZE):
+        batch = removable[start:start + client.BATCH_SIZE]
+        try:
+            results = client.remove([track["remove_ref"] for track in batch])
+        except Exception as e:
+            print(f"{RED}{e}{RESET}")
+        else:
+            removed_ids.update(track["id"] for track, is_removed in zip(batch, results) if is_removed)
+    return removed_ids
+
+
 def format_age(age):
     minutes = int(age.total_seconds() // 60)
     if (minutes < 1):
@@ -94,14 +145,18 @@ def print_menu(libraries, plans):
     if (age >= OLD_LIBRARIES):
         fetched = f"{YELLOW}{fetched}, choose 4 to refresh{RESET}"
 
-    songs = "   ".join(f"{name}: {len(libraries[platform]['tracks'])} songs" for platform, name in PLATFORM_NAMES.items())
-    print(f"\n{songs}   ({fetched})\n")
+    songs = []
+    for platform, name in PLATFORM_NAMES.items():
+        unplayable = len(unplayable_songs(libraries[platform]))
+        songs.append(f"{name}: {len(libraries[platform]['tracks'])} songs" + (f", {unplayable} unplayable" if unplayable else ""))
+    print(f"\n{'   '.join(songs)}   ({fetched})\n")
     for number, plan in enumerate(plans, start=1):
         print(f"{number}. {direction_name(plan)}   {count_missing(plan)} missing")
     print("3. Both")
     print("4. Refresh        (fetch the libraries, search the new songs)")
     print("5. Full refresh   (fetch the libraries, search all songs again)")
-    print("6. Quit")
+    print("6. Clean up       (fetch the libraries, remove the songs that cannot be played anymore)")
+    print("7. Quit")
 
 
 def synchronize(source, target, clients, libraries):
@@ -143,17 +198,20 @@ def main():
         elif (choice == "3"):
             for source, target in DIRECTIONS:
                 synchronize(source, target, clients, libraries)
-        elif (choice in ("4", "5")):
+        elif (choice in ("4", "5", "6")):
             try:
                 # also for 5: the songs added since the last fetch would be searched and added twice
+                # also for 6: a song can be playable again since the last fetch
                 libraries = fetch_libraries(clients)
                 if (choice == "5"):
                     clear_searches()
             except Exception as e:
                 print(f"{RED}{e}{RESET}\nThe previous libraries are kept.")
             else:
+                if (choice == "6"):
+                    remove_unplayable(clients, libraries)
                 search_missing(clients, libraries)
-        elif (choice == "6"):
+        elif (choice == "7"):
             break
         else:
             print("Invalid choice.")

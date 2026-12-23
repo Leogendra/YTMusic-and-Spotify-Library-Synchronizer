@@ -1,4 +1,4 @@
-from scripts.utils import CLEAR_LINE, YELLOW, RESET, Track, SearchResult, search_title
+from scripts.utils import CLEAR_LINE, YELLOW, RESET, Track, LibraryTrack, SearchResult, search_title
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.parse
 import requests
@@ -56,8 +56,8 @@ def make_callback_handler(path, state, received):
 
 
 class SpotifyManager:
-    # maximum of PUT /me/library
-    ADD_BATCH_SIZE = 40
+    # maximum of PUT and DELETE /me/library
+    BATCH_SIZE = 40
 
 
     def __init__(self, client_id, client_secret, redirect_uri):
@@ -347,7 +347,7 @@ class SpotifyManager:
         }
 
 
-    def get_liked_songs(self) -> list[Track]:
+    def get_liked_songs(self) -> list[LibraryTrack]:
         """
         Returns the liked songs, oldest first
         """
@@ -365,11 +365,16 @@ class SpotifyManager:
                     if item["track"].get("is_local"):
                         continue
                     track = self._to_track(item["track"], item["added_at"])
+                    # for the country of the account
+                    playable = item["track"].get("is_playable", True)
+                    track.update(playable=playable, remove_ref=None if playable else track["id"])
                     key = (track["title"], tuple(track["artists"]))
 
-                    if (key not in seen):
-                        seen.add(key)
+                    # an unplayable song never hides the playable one, and is always listed to be removed
+                    if (not playable) or (key not in seen):
                         liked_songs.append(track)
+                    if playable:
+                        seen.add(key)
                 url = data.get("next")
             else:
                 raise self._api_error("Error while fetching liked songs", response)
@@ -400,12 +405,24 @@ class SpotifyManager:
         """
         Returns whether each song was added, in the same order
         """
-        # PUT /me/tracks is removed for development mode apps
-        uris = ",".join(f"spotify:track:{track_id}" for track_id in track_ids)
-        response = self._request("PUT", "https://api.spotify.com/v1/me/library", params={"uris": uris})
-        if (not response.ok):
-            raise self._api_error("Error while liking songs on Spotify", response)
+        self._edit_library("PUT", track_ids, "Error while liking songs on Spotify")
         # like dates are precise to the second, two batches must not share one or their order is lost
         time.sleep(1.1)
         # Spotify accepts or refuses the whole batch
         return [True] * len(track_ids)
+
+
+    def remove(self, track_ids) -> list[bool]:
+        """
+        Returns whether each song was removed, in the same order
+        """
+        self._edit_library("DELETE", track_ids, "Error while removing liked songs from Spotify")
+        return [True] * len(track_ids)
+
+
+    def _edit_library(self, method, track_ids, error):
+        # /me/tracks is removed for development mode apps
+        uris = ",".join(f"spotify:track:{track_id}" for track_id in track_ids)
+        response = self._request(method, "https://api.spotify.com/v1/me/library", params={"uris": uris})
+        if (not response.ok):
+            raise self._api_error(error, response)

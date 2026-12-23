@@ -271,8 +271,8 @@ def apply_plan(client, path):
     added = 0
     failed = []
 
-    for start in range(0, len(found), client.ADD_BATCH_SIZE):
-        batch = found[start:start + client.ADD_BATCH_SIZE]
+    for start in range(0, len(found), client.BATCH_SIZE):
+        batch = found[start:start + client.BATCH_SIZE]
         try:
             results = client.add([item["candidates"][item["selected"]]["add_ref"] for item in batch])
         except Exception as e:

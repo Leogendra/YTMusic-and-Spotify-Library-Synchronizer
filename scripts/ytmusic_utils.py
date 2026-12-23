@@ -1,4 +1,4 @@
-from scripts.utils import Track, SearchResult, search_title, rank_candidates, has_match
+from scripts.utils import Track, LibraryTrack, SearchResult, search_title, rank_candidates, has_match
 from ytmusicapi import YTMusic, setup
 import threading
 import requests
@@ -8,7 +8,7 @@ import os
 
 
 class YTMusicManager:
-    ADD_BATCH_SIZE = 50
+    BATCH_SIZE = 50
     # the right album is often second or third, after a remix or another edition
     ALBUMS_CHECKED = 3
 
@@ -93,7 +93,7 @@ class YTMusicManager:
         }
 
 
-    def get_library_songs(self, limit: int | None = None) -> list[Track]:
+    def get_library_songs(self, limit: int | None = None) -> list[LibraryTrack]:
         """
         Returns the library songs, oldest first
         """
@@ -103,11 +103,15 @@ class YTMusicManager:
 
         for song in raw_library:
             track = self._to_track(song)
+            playable = song.get("isAvailable", True)
+            track.update(playable=playable, remove_ref=None if playable else (song.get("feedbackTokens") or {}).get("remove"))
             key = (track["title"], tuple(track["artists"]))
 
-            if (key not in seen):
-                seen.add(key)
+            # an unplayable song never hides the playable one, and is always listed to be removed
+            if (not playable) or (key not in seen):
                 cleaned_songs.append(track)
+            if playable:
+                seen.add(key)
 
         return cleaned_songs[::-1]
 
@@ -157,9 +161,21 @@ class YTMusicManager:
         """
         Returns whether each song was added, in the same order
         """
+        return self._edit_library(feedback_tokens)
+
+
+    def remove(self, feedback_tokens) -> list[bool]:
+        """
+        Returns whether each song was removed, in the same order
+        """
+        return self._edit_library(feedback_tokens)
+
+
+    def _edit_library(self, feedback_tokens):
+        # each token carries its action, add or remove
         response = self.ytmusic.edit_song_library_status(feedbackTokens=feedback_tokens)
         # a refused token does not raise, there is one answer per token
         answers = response.get("feedbackResponses", [])
         if (len(answers) != len(feedback_tokens)):
-            raise RuntimeError(f"YTMusic answered for {len(answers)} songs out of {len(feedback_tokens)}, some may be added")
+            raise RuntimeError(f"YTMusic answered for {len(answers)} songs out of {len(feedback_tokens)}, some may be done")
         return [answer.get("isProcessed", False) for answer in answers]

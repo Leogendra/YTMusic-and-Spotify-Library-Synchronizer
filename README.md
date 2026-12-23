@@ -52,19 +52,21 @@ Python 3.10 or newer is required.
 
 1. **Choose in the menu:** the first run fetches both libraries and searches the missing songs in both directions, which can take a few minutes. Then the menu shows how many songs each direction has to add, and comes back after each choice.
     ```
-    Spotify: 727 songs   YTMusic: 796 songs   (fetched 2h ago)
+    Spotify: 727 songs, 2 unplayable   YTMusic: 796 songs   (fetched 2h ago)
 
     1. Spotify -> YTMusic   181 missing
     2. YTMusic -> Spotify   307 missing
     3. Both
     4. Refresh        (fetch the libraries, search the new songs)
     5. Full refresh   (fetch the libraries, search all songs again)
-    6. Quit
+    6. Clean up       (fetch the libraries, remove the songs that cannot be played anymore)
+    7. Quit
     ```
     - **missing** counts the songs that are not in the target library. It includes the ones not found on the target platform, and the ones probably there already until you confirm them on the review page.
     - **1** and **2** open the review of one direction, or resume where you left off. **3** opens one review after the other.
     - **4** fetches the libraries again. Use it when you liked or removed songs since the displayed date. Your review choices are remembered, and the search results are kept for 7 days, so only the new songs are searched.
     - **5** does the same but forgets the search results, so every missing song is searched again.
+    - **6** fetches the libraries too, then lists the songs that Spotify or YTMusic cannot play anymore in your country, and removes them from that platform once you answer `y`. This cannot be undone. The list tells the songs that are not in your other library: without the like, they will not be proposed there anymore.
     - The search can be stopped with `Ctrl+C`: what was already searched is kept, and the next run searches the rest before the menu.
 
     - Missing songs are searched on the target platform by title and artist (then in their album on YTMusic, whose song search leaves out many songs that have an official video), and nothing is added at this step. When you choose a direction, the script prints the details: **ready to add** (a match was found), **not found** (no result matched), **probably there already** (a close song is in the target library). A review page then opens in your browser, see below.
@@ -83,7 +85,7 @@ Python 3.10 or newer is required.
     - Your choices are also remembered for the next plans, in both directions. **Add this one** means that the two songs are the same: neither is proposed again while both are in your libraries. If you remove one of them, it is proposed again under **Sure**, use **Never propose this song** to stop it. **None of them** refuses all the listed results: they are never added by default again, but stay listed under **Not found**. The song is searched again in the plans made more than 7 days later, in case a better result appears.
 
 1. **Generated files:**
-    - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration and (Spotify only) added date.
+    - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration, (Spotify only) added date, and `playable`, `false` when the platform cannot play the song anymore.
     - `data/plan_to_*.json`: Songs missing from each platform, oldest first, then the ones already there but to check (`in_library`). Each item has a `status`:
         - `pending`: not searched yet (the search was interrupted, or you chose "Different songs").
         - `present`: probably in the library already, nothing to add.
