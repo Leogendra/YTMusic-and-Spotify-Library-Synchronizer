@@ -30,6 +30,8 @@ class SpotifyManager:
         self.token = None
         self.session = requests.Session()
         self.token_lock = threading.Lock()
+        # set when a refresh fails during the run, every later request then fails at once
+        self.auth_error = None
         self.fetch_access_token()
         account_name = self._check_auth()
         print(f"Spotify token is valid ({account_name}).")
@@ -124,7 +126,7 @@ class SpotifyManager:
             data["client_id"] = self.client_id
 
         response = requests.post(
-            "https://accounts.spotify.com/api/token", headers=headers, data=data
+            "https://accounts.spotify.com/api/token", headers=headers, data=data, timeout=REQUEST_TIMEOUT
         )
 
         if response.status_code == 200:
@@ -157,7 +159,7 @@ class SpotifyManager:
             data["client_id"] = self.client_id
 
         response = requests.post(
-            "https://accounts.spotify.com/api/token", headers=headers, data=data
+            "https://accounts.spotify.com/api/token", headers=headers, data=data, timeout=REQUEST_TIMEOUT
         )
 
         if response.status_code == 200:
@@ -198,6 +200,8 @@ class SpotifyManager:
         retries = 0
         refreshed = False
         while True:
+            if self.auth_error:
+                raise RuntimeError(self.auth_error)
             # the token is sent per request so a 401 can be matched to the token that caused it
             token = self.token
             try:
@@ -245,12 +249,19 @@ class SpotifyManager:
         with self.token_lock:
             if (self.token != sent_token):
                 return
+            # another thread already failed to refresh this token
+            if self.auth_error:
+                raise RuntimeError(self.auth_error)
+
             token_data = self._load_token_file()
             refresh_token = token_data and token_data.get("refresh_token")
-            if not (refresh_token and self._refresh_access_token(refresh_token)):
-                raise RuntimeError(
-                    f"Spotify access token refused and could not be refreshed, delete {TOKEN_PATH} and run again to log in."
-                )
+            try:
+                if refresh_token and self._refresh_access_token(refresh_token):
+                    return
+                self.auth_error = f"Spotify access token refused and could not be refreshed, delete {TOKEN_PATH} and run again to log in."
+            except requests.RequestException as e:
+                self.auth_error = f"Spotify access token expired and the refresh request failed ({type(e).__name__}), run again to retry."
+            raise RuntimeError(self.auth_error)
 
 
     def _check_auth(self):

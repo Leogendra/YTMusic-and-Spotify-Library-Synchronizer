@@ -6,24 +6,19 @@ import json
 import os
 import re
 
-# "version" alone is too broad, "Original Version" names the original, the duration tells versions apart
 VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|live)\b")
 TITLE_THRESHOLD = 90
 ARTISTS_THRESHOLD = 90
-# measured: the same master differs by 1 s at most, another master of the same song by 2.5 s,
-# other versions by 4.6 s and more. Kept tight: a false match hides a track, a false missing one shows in the plan
 DURATION_TOLERANCE_MS = 3000
 
 
-# a TypedDict and not a dataclass: tracks go as-is into the JSON snapshots and plans and come back from read_json
-# no platform field, the snapshot and the plan name it once at the top level
 class Track(TypedDict):
     id: str
-    title: str  # original, normalized only to compare
+    title: str  # original
     artists: list[str]
     album: str | None
     duration_ms: int | None
-    added_at: str | None  # ISO 8601, Spotify only
+    added_at: str | None  # Spotify only
 
 
 class NormalizedTrack(NamedTuple):
