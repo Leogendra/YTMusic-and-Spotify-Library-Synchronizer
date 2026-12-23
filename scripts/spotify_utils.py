@@ -367,7 +367,7 @@ class SpotifyManager:
                     track = self._to_track(item["track"], item["added_at"])
                     # for the country of the account
                     playable = item["track"].get("is_playable", True)
-                    track.update(playable=playable, remove_ref=None if playable else track["id"])
+                    track.update(playable=playable, remove_ref=track["id"])
                     key = (track["title"], tuple(track["artists"]))
 
                     # an unplayable song never hides the playable one, and is always listed to be removed

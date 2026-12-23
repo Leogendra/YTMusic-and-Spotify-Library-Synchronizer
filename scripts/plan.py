@@ -39,24 +39,27 @@ def plan_path(target):
     return PLAN_PATH.format(target)
 
 
-def read_skipped():
-    return read_json(SKIPPED_PATH) if os.path.exists(SKIPPED_PATH) else {}
-
-
-def set_skipped(source, track, skip):
+def read_listed(path):
     """
-    Adds or removes a song of the skipped file, no write when nothing changes
+    Returns the songs of a file by platform then by id, see SKIPPED_PATH
+    """
+    return read_json(path) if os.path.exists(path) else {}
+
+
+def set_listed(path, platform, track, listed):
+    """
+    Adds or removes a song of the file, no write when nothing changes
     """
     # read again each time, the user can edit the file while the page is open
-    skipped = read_skipped()
-    by_id = skipped.setdefault(source, {})
-    if (skip == (track["id"] in by_id)):
+    songs = read_listed(path)
+    by_id = songs.setdefault(platform, {})
+    if (listed == (track["id"] in by_id)):
         return
-    if skip:
+    if listed:
         by_id[track["id"]] = {"title": track["title"], "artists": track["artists"]}
     else:
         del by_id[track["id"]]
-    write_json(SKIPPED_PATH, skipped)
+    write_json(path, songs)
 
 
 def match_key(pair):
@@ -161,7 +164,7 @@ def create_plan(source, target, missing, doubtful):
     """
     Leaves out the tracks skipped in a previous review, and reuses the saved searches
     """
-    skipped = read_skipped().get(source, {})
+    skipped = read_listed(SKIPPED_PATH).get(source, {})
     items = [{"source": track, "status": "pending"} for track in missing]
     items += [{"source": track, "status": "present", "in_library": True, "candidates": candidates} for track, candidates in doubtful]
     kept = [item for item in items if (item["source"]["id"] not in skipped)]

@@ -104,7 +104,7 @@ class YTMusicManager:
         for song in raw_library:
             track = self._to_track(song)
             playable = song.get("isAvailable", True)
-            track.update(playable=playable, remove_ref=None if playable else (song.get("feedbackTokens") or {}).get("remove"))
+            track.update(playable=playable, remove_ref=(song.get("feedbackTokens") or {}).get("remove"))
             key = (track["title"], tuple(track["artists"]))
 
             # an unplayable song never hides the playable one, and is always listed to be removed

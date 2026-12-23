@@ -1,6 +1,7 @@
 from scripts.utils import PLATFORM_NAMES, RED, YELLOW, RESET, write_json, read_json, now_iso, find_missing
 from scripts.plan import plan_path, judged_tracks, create_plan, resolve_plan, recall_choices, clear_searches, count_missing, describe_plan, apply_plan
 from scripts.review import review_plan
+from scripts.mirror import create_mirror_plan, log_removed, review_mirror
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
 from concurrent.futures import ThreadPoolExecutor
@@ -99,29 +100,76 @@ def remove_unplayable(clients, libraries):
         if (input(f"Remove these {len(songs)} songs from {name}? This cannot be undone. [y/N]: ").strip().lower() != "y"):
             print("Nothing removed.")
             continue
-        removed_ids = remove_songs(clients[source], songs)
-        print(f"{len(removed_ids)} songs removed from {name}.")
-        if (len(removed_ids) < len(songs)):
-            print(f"{YELLOW}{len(songs) - len(removed_ids)} songs not removed, remove them on {name}.{RESET}")
-        libraries[source]["tracks"] = [track for track in libraries[source]["tracks"] if (track["id"] not in removed_ids)]
-        write_json(library_path(source), libraries[source])
+        remove_songs(source, songs, clients, libraries)
 
 
-def remove_songs(client, songs):
+def choose_mirror_plan(libraries):
     """
-    Returns the ids of the songs removed
+    Asks which library is right, returns the plan of the other one or None
     """
+    # the songs of the source that are not in the target
+    plans = [create_mirror_plan(source, target, libraries) for source, target in DIRECTIONS]
+    print("\nWhich library is right? The songs that are only in the other one can be removed from it.")
+    for number, plan in enumerate(plans, start=1):
+        print(f"{number}. {PLATFORM_NAMES[plan['reference']]} is right   {len(plan['items'])} songs to review on {PLATFORM_NAMES[plan['platform']]}")
+    choice = input("\nEnter your choice, or press Enter to cancel: ").strip()
+    return plans[int(choice) - 1] if (choice in ("1", "2")) else None
+
+
+def mirror_library(clients, libraries):
+    """
+    Removes from one library the songs that are not in the other one, once the user has chosen them on the page
+    """
+    # an empty library is more likely a failed fetch than a choice, everything would be proposed for removal
+    if not all(library["tracks"] for library in libraries.values()):
+        print(f"{RED}One of the libraries is empty, there is nothing to compare.{RESET}")
+        return
+
+    plan = choose_mirror_plan(libraries)
+    if (plan is None):
+        print("Nothing removed.")
+        return
+    platform = plan["platform"]
+    name = PLATFORM_NAMES[platform]
+    if plan["locked"]:
+        albums = sorted({track["album"] or "unknown album" for track in plan["locked"]})
+        print(f"{YELLOW}{len(plan['locked'])} songs left out, {name} only removes them with their saved album: {', '.join(albums)}{RESET}")
+    if not plan["items"]:
+        print(f"Nothing to remove from {name}.")
+        return
+
+    songs = review_mirror(plan)
+    if songs:
+        remove_songs(platform, songs, clients, libraries)
+    else:
+        print(f"Nothing removed from {name}, the songs you kept are saved.")
+
+
+def remove_songs(platform, songs, clients, libraries):
+    """
+    Removes the songs from the platform and from its saved library, both are updated after each batch
+    """
+    client = clients[platform]
+    name = PLATFORM_NAMES[platform]
     removable = [track for track in songs if track["remove_ref"]]
-    removed_ids = set()
+    nb_removed = 0
     for start in range(0, len(removable), client.BATCH_SIZE):
         batch = removable[start:start + client.BATCH_SIZE]
         try:
             results = client.remove([track["remove_ref"] for track in batch])
         except Exception as e:
             print(f"{RED}{e}{RESET}")
-        else:
-            removed_ids.update(track["id"] for track, is_removed in zip(batch, results) if is_removed)
-    return removed_ids
+            continue
+        removed = [track for track, is_removed in zip(batch, results) if is_removed]
+        nb_removed += len(removed)
+        log_removed(platform, removed)
+        removed_ids = {track["id"] for track in removed}
+        libraries[platform]["tracks"] = [track for track in libraries[platform]["tracks"] if (track["id"] not in removed_ids)]
+        write_json(library_path(platform), libraries[platform])
+
+    print(f"{nb_removed} songs removed from {name}.")
+    if (nb_removed < len(songs)):
+        print(f"{YELLOW}{len(songs) - nb_removed} songs not removed, remove them on {name}.{RESET}")
 
 
 def format_age(age):
@@ -156,7 +204,8 @@ def print_menu(libraries, plans):
     print("4. Refresh        (fetch the libraries, search the new songs)")
     print("5. Full refresh   (fetch the libraries, search all songs again)")
     print("6. Clean up       (fetch the libraries, remove the songs that cannot be played anymore)")
-    print("7. Quit")
+    print("7. Mirror         (fetch the libraries, remove from one the songs that are not in the other)")
+    print("8. Quit")
 
 
 def synchronize(source, target, clients, libraries):
@@ -198,10 +247,11 @@ def main():
         elif (choice == "3"):
             for source, target in DIRECTIONS:
                 synchronize(source, target, clients, libraries)
-        elif (choice in ("4", "5", "6")):
+        elif (choice in ("4", "5", "6", "7")):
             try:
                 # also for 5: the songs added since the last fetch would be searched and added twice
                 # also for 6: a song can be playable again since the last fetch
+                # also for 7: the user has just removed songs from the library that is right
                 libraries = fetch_libraries(clients)
                 if (choice == "5"):
                     clear_searches()
@@ -211,7 +261,11 @@ def main():
                 if (choice == "6"):
                     remove_unplayable(clients, libraries)
                 search_missing(clients, libraries)
-        elif (choice == "7"):
+                if (choice == "7"):
+                    mirror_library(clients, libraries)
+                    # the other version of a removed song can be missing now
+                    search_missing(clients, libraries)
+        elif (choice == "8"):
             break
         else:
             print("Invalid choice.")

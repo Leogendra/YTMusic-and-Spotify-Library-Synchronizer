@@ -49,7 +49,8 @@ class Track(TypedDict):
 
 class LibraryTrack(Track):
     playable: bool  # False once the platform withdrew the song
-    remove_ref: str | None  # what the platform needs to remove the song, only set if it is not playable
+    # Spotify id or YTMusic feedback token, None if the song cannot be removed alone (it comes from an album saved on YTMusic)
+    remove_ref: str | None
 
 
 class Version(NamedTuple):
@@ -287,11 +288,11 @@ def build_track_index(tracks):
     return normalized, titles, durations_by_key
 
 
-def close_titles(track, titles):
+def close_titles(track, titles, threshold=TITLE_THRESHOLD):
     # same_track requires the title score, so it doubles as a prefilter computed in C
     hits = process.extract(
         track.title, titles, scorer=fuzz.token_sort_ratio, processor=default_process,
-        score_cutoff=TITLE_THRESHOLD, limit=None,
+        score_cutoff=threshold, limit=None,
     )
     return [i for _, _, i in hits]
 

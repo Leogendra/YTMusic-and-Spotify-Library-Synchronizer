@@ -1,5 +1,5 @@
 from scripts.utils import UNDERLINED, RESET, Track, build_track_index, is_sure, is_track_in_index, normalize_track, write_json
-from scripts.plan import match_key, read_matches, set_skipped, write_matches
+from scripts.plan import SKIPPED_PATH, match_key, read_matches, set_listed, write_matches
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -53,19 +53,63 @@ def doubt(item):
     return (0, score, -duration_diff) if accepted else (1, -score, duration_diff)
 
 
-class Review:
+def make_pair(tracks):
     """
-    Choices made on the page, each one is written to the plan, the matches and the skipped files right away
+    Returns the {platform: track} of a matches entry
     """
-    def __init__(self, plan, path, target_library):
+    return {platform: {field: track[field] for field in MATCH_FIELDS} for platform, track in tracks.items()}
+
+
+def candidate_to_page(candidate, liked):
+    return {
+        "track": candidate["track"],
+        "album_score": candidate["album_score"],
+        "chosen": candidate.get("chosen", False),
+        "near": is_near(candidate["comparison"]),
+        "addable": candidate["add_ref"] is not None,
+        "liked": liked,
+        **candidate["comparison"],
+    }
+
+
+class PageReview:
+    """
+    What the page needs from a review, the subclasses add to_page, decide and undo
+    """
+    def __init__(self, plan):
         self.plan = plan
-        self.path = path
-        self.target_index = None if (target_library is None) else build_track_index(target_library)
         self.matches = read_matches()
         self.history = []
         self.lock = threading.Lock()
         self.finished = threading.Event()
         self.confirmed = False
+
+
+    def _save_matches(self, entries):
+        """
+        Returns the replaced entries, saving them back undoes the change
+        """
+        previous = {key: self.matches.get(key) for key in entries}
+        if (entries != previous):
+            self.matches.update(entries)
+            self.matches = {key: match for key, match in self.matches.items() if (match is not None)}
+            write_matches(self.matches)
+        return previous
+
+
+    def finish(self, confirmed):
+        self.confirmed = confirmed is True
+        self.finished.set()
+
+
+class Review(PageReview):
+    """
+    Choices made on the page, each one is written to the plan, the matches and the skipped files right away
+    """
+    def __init__(self, plan, path, target_library):
+        super().__init__(plan)
+        self.path = path
+        self.target_index = None if (target_library is None) else build_track_index(target_library)
 
 
     def _state(self, index):
@@ -92,30 +136,16 @@ class Review:
         entries = {}
         # skipping a song says nothing about its results
         for i, candidate in enumerate(item.get("candidates", []) if (status != "skipped") else []):
-            pair = {
-                platform: {field: track[field] for field in MATCH_FIELDS}
-                for platform, track in ((self.plan["source"], item["source"]), (self.plan["target"], candidate["track"]))
-            }
+            pair = make_pair({self.plan["source"]: item["source"], self.plan["target"]: candidate["track"]})
             # another result than the selected one may be the same song too, it is not refused
             entries[match_key(pair)] = {"same": i == selected, **pair} if (selected in (None, i)) else None
         return entries
 
 
-    def _save_matches(self, entries):
-        """
-        Returns the replaced entries, saving them back undoes the change
-        """
-        previous = {key: self.matches.get(key) for key in entries}
-        if (entries != previous):
-            self.matches.update(entries)
-            self.matches = {key: match for key, match in self.matches.items() if (match is not None)}
-            write_matches(self.matches)
-        return previous
-
-
     def to_page(self):
         items = [(index, item) for index, item in enumerate(self.plan["items"]) if (item["status"] != "added")]
         return {
+            "mode": "add",
             "source": self.plan["source"],
             "target": self.plan["target"],
             "items": [
@@ -125,28 +155,18 @@ class Review:
                     "in_library": item.get("in_library", False),
                     "error": item.get("error"),
                     "source": item["source"],
-                    "candidates": [
-                        {
-                            "track": candidate["track"],
-                            "album_score": candidate["album_score"],
-                            "chosen": candidate.get("chosen", False),
-                            "near": is_near(candidate["comparison"]),
-                            "addable": candidate["add_ref"] is not None,
-                            "liked": self._is_liked(candidate["track"]),
-                            **candidate["comparison"],
-                        }
-                        for candidate in item.get("candidates", [])
-                    ],
+                    "candidates": [candidate_to_page(candidate, self._is_liked(candidate["track"])) for candidate in item.get("candidates", [])],
                 }
                 for index, item in sorted(items, key=lambda pair: doubt(pair[1]))
             ],
         }
 
 
-    def decide(self, index, status, selected=None):
+    def decide(self, data):
         """
         Raises ValueError on a choice that apply_plan could not add
         """
+        index, status, selected = data.get("index"), data.get("status"), data.get("selected")
         items = self.plan["items"]
         if (type(index) is not int) or not (0 <= index < len(items)) or (items[index]["status"] == "added"):
             raise ValueError("unknown item")
@@ -163,7 +183,7 @@ class Review:
         with self.lock:
             replaced = self._save_matches(self._judge(items[index], status, selected))
             self.history.append((self._state(index), replaced))
-            set_skipped(self.plan["source"], items[index]["source"], status == "skipped")
+            set_listed(SKIPPED_PATH, self.plan["source"], items[index]["source"], status == "skipped")
             items[index].update(status=status, selected=selected, reviewed=True)
             write_json(self.path, self.plan)
             return self._state(index)
@@ -176,15 +196,10 @@ class Review:
             previous, replaced = self.history.pop()
             self._save_matches(replaced)
             index = previous["index"]
-            set_skipped(self.plan["source"], self.plan["items"][index]["source"], previous["status"] == "skipped")
+            set_listed(SKIPPED_PATH, self.plan["source"], self.plan["items"][index]["source"], previous["status"] == "skipped")
             self.plan["items"][index].update({key: value for key, value in previous.items() if (key != "index")})
             write_json(self.path, self.plan)
             return previous
-
-
-    def finish(self, confirmed):
-        self.confirmed = confirmed is True
-        self.finished.set()
 
 
 def make_handler(review, token):
@@ -225,12 +240,12 @@ def make_handler(review, token):
             try:
                 data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 if (self.path == "/decide"):
-                    self._send_json(200, review.decide(data.get("index"), data.get("status"), data.get("selected")))
+                    self._send_json(200, review.decide(data))
                 elif (self.path == "/undo"):
                     self._send_json(200, review.undo())
                 elif (self.path == "/finish"):
                     self._send_json(200, {})
-                    review.finish(data.get("add"))
+                    review.finish(data.get("confirmed"))
                 else:
                     self._send_json(404, {"error": "not found"})
             except (ValueError, AttributeError) as e:
@@ -251,13 +266,19 @@ def review_plan(plan, path, target_library: list[Track] | None = None) -> bool:
     if not any(item.get("candidates") and (item["status"] != "added") for item in plan["items"]):
         return False
 
-    review = Review(plan, path, target_library)
+    return open_review(Review(plan, path, target_library))
+
+
+def open_review(review: PageReview) -> bool:
+    """
+    Serves the page until the user closes it, returns True if the choices must be applied
+    """
     token = secrets.token_urlsafe(16)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(review, token))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # the browser never sends what follows "#", the page reads the token from there
     url = f"http://127.0.0.1:{server.server_port}/#{token}"
-    print(f"Review the matches in your browser: {UNDERLINED}{url}{RESET}")
+    print(f"Review the songs in your browser: {UNDERLINED}{url}{RESET}")
     webbrowser.open(url)
 
     try:

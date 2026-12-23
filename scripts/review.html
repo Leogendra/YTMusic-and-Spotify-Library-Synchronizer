@@ -48,6 +48,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260p
 .row div, .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .state { font-size: 13px; }
 .row .detail { font-size: 13px; }
+.group { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--line); font-size: 13px; }
+.group span { flex: 1; }
 
 #detail { overflow-y: auto; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -62,7 +64,7 @@ mark { background: var(--bad-bg); color: inherit; border-radius: 3px; padding: 0
 .criterion b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
 .criterion span { font-size: 13px; }
 .platform { display: flex; justify-content: space-between; gap: 10px; }
-.verdict { margin: 0 0 14px; font-weight: 600; }
+.verdict { margin: 14px 0; font-weight: 600; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .candidate { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; width: 100%; text-align: left; margin-bottom: 6px; }
@@ -82,8 +84,8 @@ mark { background: var(--bad-bg); color: inherit; border-radius: 3px; padding: 0
 <header>
     <h1 id="heading">Review matches</h1>
     <span class="muted" id="summary"></span>
-    <button id="cancel">Close without adding</button>
-    <button id="add" class="primary"></button>
+    <button id="cancel"></button>
+    <button id="confirm" class="primary"></button>
 </header>
 <div id="message" role="alert" hidden></div>
 <nav role="tablist" id="tabs"></nav>
@@ -93,11 +95,35 @@ mark { background: var(--bad-bg); color: inherit; border-radius: 3px; padding: 0
 </main>
 
 <script>
-const TABS = {
-    check: "To check",
-    not_found: "Not found",
-    sure: "Sure",
-    not_searched: "Not searched",
+// the two uses of the page, "add" for a direction of the menu and "mirror" for the removals
+const MODES = {
+    add: {
+        tabs: {check: "To check", not_found: "Not found", sure: "Sure", not_searched: "Not searched"},
+        heading: (source, target) => `${source} to ${target}`,
+        // status of the songs that the main button applies
+        applied: "found",
+        confirm: (songs, source, target) => `Add ${songs} to ${target}`,
+        cancel: "Close without adding",
+        confirmed: "The songs are being added, see the terminal. You can close this tab.",
+        cancelled: "Nothing was added, your choices are saved. You can close this tab.",
+        noCandidate: item => item.error || "The search returned no result.",
+        verdict: addVerdict,
+        actions: addActions,
+        shortcuts: {a: accept, r: refuse, s: () => decide("skipped")},
+    },
+    mirror: {
+        tabs: {remove: "To remove", check: "To check", never_synced: "Never synced"},
+        heading: (source, target) => `Remove from ${source} what is not on ${target}`,
+        applied: "remove",
+        confirm: (songs, source) => `Remove ${songs} from ${source}`,
+        cancel: "Close without removing",
+        confirmed: "The songs are being removed, see the terminal. You can close this tab.",
+        cancelled: "Nothing was removed. The songs you kept are saved, the ones marked for removal are not. You can close this tab.",
+        noCandidate: () => `Nothing close in your ${PLATFORMS[plan.target].name} library.`,
+        verdict: mirrorVerdict,
+        actions: mirrorActions,
+        shortcuts: {r: toggleRemove, k: () => decide("keep"), a: sameSong},
+    },
 };
 const PLATFORMS = {
     spotify: {name: "Spotify", url: "https://open.spotify.com/track/"},
@@ -118,10 +144,14 @@ const STATES = {
     pending: ["Not searched", "muted"],
     present: ["Already there", "ok"],
     error: ["Error", "bad"],
+    undecided: ["", "muted"],
+    remove: ["Will be removed", "bad"],
+    keep: ["Kept", "ok"],
+    same: ["Same song", "ok"],
 };
 
 const token = location.hash.slice(1);
-let plan, tab = "check", current = null, viewed = 0, busy = false;
+let plan, mode, tab, current = null, viewed = 0, busy = false;
 
 const $ = id => document.getElementById(id);
 
@@ -214,7 +244,7 @@ function button(key, label, action, props = {}) {
 }
 
 function renderTabs() {
-    $("tabs").replaceChildren(...Object.entries(TABS).flatMap(([group, label]) => {
+    $("tabs").replaceChildren(...Object.entries(mode.tabs).flatMap(([group, label]) => {
         const items = plan.items.filter(item => item.group === group);
         if (!items.length && group === "not_searched") return [];
         return el("button", {
@@ -226,25 +256,91 @@ function renderTabs() {
     }));
 }
 
+const formatDate = date => new Date(date).toLocaleString();
+const undecided = items => items.filter(item => item.status === "undecided");
+
+function groupHeader(label, items, action) {
+    return el("div", {className: "group"},
+        el("span", {textContent: label}),
+        // the songs of the other tabs need a choice one by one
+        tab === "remove" ? el("button", {textContent: action, disabled: !undecided(items).length, onclick: () => markRemoved(items)}) : null);
+}
+
+function batchHeader(batch, items) {
+    if (!batch) return el("div", {className: "group", textContent: "Liked one by one"});
+    const listed = items.filter(item => item.batch?.start === batch.start);
+    return groupHeader(`${formatDate(batch.start)}, ${batch.count} songs liked at once, ${listed.length} here`, listed, "Mark this batch");
+}
+
+function rowDetail(item, candidate) {
+    if (plan.mode === "mirror" && item.source.added_at) return `Liked on ${formatDate(item.source.added_at)}`;
+    if (candidate) return `${candidate.track.title} - ${candidate.track.artists.join(", ")}`;
+    return plan.mode === "mirror" ? item.source.album || "Unknown album" : item.error || "No search result";
+}
+
 function renderList() {
     const items = tabItems();
     if (!items.length) {
         $("list").replaceChildren(el("div", {className: "empty", textContent: "Nothing here."}));
         return;
     }
-    $("list").replaceChildren(...items.map(item => {
+    const headers = plan.mode === "mirror" ? [groupHeader(`${items.length} songs, newest first`, items, "Mark all as remove")] : [];
+    let batch = null;
+    $("list").replaceChildren(...headers, ...items.flatMap(item => {
         const candidate = item.candidates[defaultCandidate(item)];
         const [state, color] = isOther(item) ? ["Different songs", "bad"] : STATES[item.status];
-        return el("button", {className: "row", onclick: () => open(item), aria: {current: item === current}},
+        const isNewBatch = item.batch?.start !== batch?.start;
+        batch = item.batch;
+        const row = el("button", {className: "row", onclick: () => open(item), aria: {current: item === current}},
             el("div", {className: "top"},
                 el("span", {className: "name", textContent: `${item.source.title} - ${item.source.artists.join(", ")}`}),
                 el("span", {className: `state ${color}`, textContent: item.reviewed ? `${state}, reviewed` : state})),
-            el("div", {
-                className: "detail muted",
-                textContent: candidate ? `${candidate.track.title} - ${candidate.track.artists.join(", ")}` : (item.error || "No search result"),
-            }));
+            el("div", {className: "detail muted", textContent: rowDetail(item, candidate)}));
+        return isNewBatch ? [batchHeader(batch, items), row] : [row];
     }));
     $("list").querySelector('[aria-current="true"]')?.scrollIntoView({block: "nearest"});
+}
+
+function addVerdict(candidate) {
+    if (!candidate) return null;
+    const rejected = candidate.rejected_by;
+    const text = isOther(current) ? "Different songs: this one will be searched the next time you choose this direction in the menu."
+        : current.in_library ? "Both are in your libraries and look like the same song, so nothing will be added."
+        : candidate.chosen ? "You accepted it in an earlier review."
+        : rejected.includes("refused") ? "You refused it in an earlier review."
+        : rejected.length ? `Refused automatically: ${rejected.map(reason => REASONS[reason]).join(", ")}.`
+        : "Accepted automatically.";
+    return [text, rejected.length || isOther(current) ? "bad" : "ok"];
+}
+
+function mirrorVerdict(candidate) {
+    const target = PLATFORMS[plan.target].name;
+    if (candidate) {
+        const rejected = candidate.rejected_by;
+        return [rejected.length ? `Close to a song of your ${target} library, but ${rejected.map(reason => REASONS[reason]).join(", ")}.`
+            : `Looks like a song of your ${target} library, but not identical.`, rejected.length ? "bad" : "ok"];
+    }
+    return [{
+        found: `${target} has this song, but it is not in your library there.`,
+        not_found: `The search did not find this song on ${target}, or you refused all the results.`,
+        skipped: `You chose to never propose this song on ${target}.`,
+    }[current.search_status] || `The search failed on ${target}, so this song may exist there.`, "muted"];
+}
+
+function addActions(candidate) {
+    return [
+        button("A", current.in_library ? "Same song" : "Add this one", accept, {disabled: !candidate?.addable, className: "primary"}),
+        button("R", current.in_library ? "Different songs" : "None of them", refuse, {disabled: !candidate}),
+        button("S", "Never propose this song", () => decide("skipped")),
+    ];
+}
+
+function mirrorActions(candidate) {
+    return [
+        button("R", current.status === "remove" ? "Do not remove" : `Remove from ${PLATFORMS[plan.source].name}`, toggleRemove, {className: "primary"}),
+        button("K", "Keep, do not ask again", () => decide("keep")),
+        ...(candidate ? [button("A", "Same song", sameSong)] : []),
+    ];
 }
 
 function renderDetail() {
@@ -258,35 +354,23 @@ function renderDetail() {
         trackCard(source, plan.source, true, candidate?.track, "O"),
         candidate
             ? trackCard(candidate.track, plan.target, candidate.liked, source, "P")
-            : el("div", {className: "card empty", textContent: current.error || "The search returned no result."}),
+            : el("div", {className: "card empty", textContent: mode.noCandidate(current)}),
     )];
 
     if (candidate) {
-        const rejected = candidate.rejected_by;
-        const blocks = reason => rejected.includes(reason);
+        const blocks = reason => candidate.rejected_by.includes(reason);
         const albumsKnown = source.album && candidate.track.album;
         nodes.push(
             el("div", {className: "criteria"},
                 criterion("Title", `${Math.floor(candidate.title_score)}%`, blocks("title") || blocks("version") || blocks("number")),
                 criterion("Artists", `${Math.floor(candidate.artists_score)}%`, blocks("artists")),
                 criterion("Duration", formatDiff(candidate.duration_diff_ms), blocks("duration")),
-                criterion("Album (not blocking)", albumsKnown ? `${Math.floor(candidate.album_score)}%` : "Unknown", false)),
-            el("p", {
-                className: `verdict ${rejected.length || isOther(current) ? "bad" : "ok"}`,
-                textContent: isOther(current) ? "Different songs: this one will be searched the next time you choose this direction in the menu."
-                    : current.in_library ? "Both are in your libraries and look like the same song, so nothing will be added."
-                    : candidate.chosen ? "You accepted it in an earlier review."
-                    : blocks("refused") ? "You refused it in an earlier review."
-                    : rejected.length ? `Refused automatically: ${rejected.map(reason => REASONS[reason]).join(", ")}.`
-                    : "Accepted automatically.",
-            }));
+                criterion("Album (not blocking)", albumsKnown ? `${Math.floor(candidate.album_score)}%` : "Unknown", false)));
     }
 
-    nodes.push(el("div", {className: "actions"},
-        button("A", current.in_library ? "Same song" : "Add this one", accept, {disabled: !candidate?.addable, className: "primary"}),
-        button("R", current.in_library ? "Different songs" : "None of them", refuse, {disabled: !candidate}),
-        button("S", "Never propose this song", () => decide("skipped")),
-        button("U", "Undo", undo)));
+    const verdict = mode.verdict(candidate);
+    if (verdict) nodes.push(el("p", {className: `verdict ${verdict[1]}`, textContent: verdict[0]}));
+    nodes.push(el("div", {className: "actions"}, ...mode.actions(candidate), button("U", "Undo", undo)));
 
     if (candidates.length > 1) {
         nodes.push(...candidates.map(({track, rejected_by, duration_diff_ms}, i) =>
@@ -302,11 +386,11 @@ function renderDetail() {
 }
 
 function render() {
-    const found = plan.items.filter(item => item.status === "found").length;
-    const left = plan.items.filter(item => item.group === "check" && !item.reviewed).length;
+    const applied = plan.items.filter(item => item.status === mode.applied).length;
+    const left = plan.items.filter(item => item.group === "check" && !item.reviewed && (plan.mode === "add" || item.status === "undecided")).length;
     $("summary").textContent = left ? `${left} left to check` : "Everything to check is reviewed";
-    $("add").textContent = `Add ${found} ${found === 1 ? "song" : "songs"} to ${PLATFORMS[plan.target].name}`;
-    $("add").disabled = !found;
+    $("confirm").textContent = mode.confirm(`${applied} ${applied === 1 ? "song" : "songs"}`, PLATFORMS[plan.source].name, PLATFORMS[plan.target].name);
+    $("confirm").disabled = !applied;
     renderTabs();
     renderList();
     renderDetail();
@@ -330,8 +414,10 @@ async function send(path, data, then) {
     if (busy) return;
     busy = true;
     try {
-        then(await api(path, data));
+        const result = await api(path, data);
+        // first, the end of the review empties the page
         $("message").hidden = true;
+        then(result);
     } catch (error) {
         showError(error);
     } finally {
@@ -339,11 +425,17 @@ async function send(path, data, then) {
     }
 }
 
+// a mirror choice can change several songs at once
+function applyStates(states) {
+    return [states].flat().map(state => Object.assign(plan.items.find(({index}) => index === state.index), state));
+}
+
 function decide(status, selected = null) {
     if (!current) return;
     const item = current;
-    send("/decide", {index: item.index, status, selected}, state => {
-        Object.assign(item, state);
+    const target = plan.mode === "mirror" ? {indexes: [item.index]} : {index: item.index};
+    send("/decide", {...target, status, selected}, states => {
+        applyStates(states);
         const items = tabItems();
         open(items[items.indexOf(item) + 1] || item);
     });
@@ -357,26 +449,37 @@ function refuse() {
     if (current?.candidates.length) decide(current.in_library ? "pending" : "not_found");
 }
 
+function toggleRemove() {
+    if (current) decide(current.status === "remove" ? "undecided" : "remove");
+}
+
+function sameSong() {
+    if (current?.candidates.length) decide("same", viewed);
+}
+
+// the songs already kept stay kept
+function markRemoved(items) {
+    const indexes = undecided(items).map(item => item.index);
+    if (indexes.length) send("/decide", {indexes, status: "remove"}, states => { applyStates(states); render(); });
+}
+
 function undo() {
-    send("/undo", {}, state => {
-        if (!state) return;
-        const item = plan.items.find(({index}) => index === state.index);
-        Object.assign(item, state);
+    send("/undo", {}, states => {
+        if (!states) return;
+        const [item] = applyStates(states);
         tab = item.group;
         open(item);
     });
 }
 
-function finish(add) {
-    send("/finish", {add}, () => {
-        document.body.replaceChildren(el("div", {className: "empty", textContent: add
-            ? "The songs are being added, see the terminal. You can close this tab."
-            : "Nothing was added, your choices are saved. You can close this tab."}));
+function finish(confirmed) {
+    send("/finish", {confirmed}, () => {
+        document.body.replaceChildren(el("div", {className: "empty", textContent: confirmed ? mode.confirmed : mode.cancelled}));
         plan = null;
     });
 }
 
-$("add").onclick = () => finish(true);
+$("confirm").onclick = () => finish(true);
 $("cancel").onclick = () => finish(false);
 
 document.addEventListener("keydown", event => {
@@ -384,9 +487,7 @@ document.addEventListener("keydown", event => {
     // the physical digit key, an AZERTY keyboard needs shift to type a digit
     const digit = event.code.match(/^(?:Digit|Numpad)([1-9])$/);
     const actions = {
-        a: accept,
-        r: refuse,
-        s: () => decide("skipped"),
+        ...mode.shortcuts,
         u: undo,
         o: () => $("listen-O")?.click(),
         p: () => $("listen-P")?.click(),
@@ -402,9 +503,11 @@ document.addEventListener("keydown", event => {
 
 api("/plan").then(data => {
     plan = data;
-    $("heading").textContent = `${PLATFORMS[plan.source].name} to ${PLATFORMS[plan.target].name}`;
+    mode = MODES[plan.mode];
+    $("heading").textContent = mode.heading(PLATFORMS[plan.source].name, PLATFORMS[plan.target].name);
+    $("cancel").textContent = mode.cancel;
     document.title = `Review: ${$("heading").textContent}`;
-    tab = Object.keys(TABS).find(group => plan.items.some(item => item.group === group)) || "check";
+    tab = Object.keys(mode.tabs).find(group => plan.items.some(item => item.group === group)) || "check";
     open(tabItems()[0] || null);
 }).catch(error => {
     $("message").textContent = `The plan could not be loaded (${error.message}). Open the link printed in the terminal.`;
