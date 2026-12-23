@@ -64,20 +64,22 @@ Python 3.10 or newer is required.
 
 1. **Review the matches:** the page runs on your computer only, and the script waits for it. Its link is also printed in the terminal.
     - Songs are sorted in tabs:
-        - **To check**: matches accepted without being identical, then results refused by a single criterion. Start here.
+        - **To check**: matches accepted without being identical, then results refused by a single criterion, then songs already in both libraries but not identical. Start here.
         - **Not found**: no close result. The best refused ones are still listed.
         - **Sure**: same title and artists, durations within 1 second, or a match you accepted in an earlier review.
         - **Not searched**: the search failed. Resume the plan to search again.
     - Each pair shows the title, artists, duration and album comparison. The criteria that refused it are in red, and the words that differ are highlighted. A heart shows on which platform the song is already liked (a song in your YTMusic library counts as liked), hover it for the date on Spotify.
     - Accepted matches are added unless you change them, even if you did not review them.
     - Shortcuts: `A` add this one, `R` none of them, `S` never propose this song, `U` undo, `1` to `5` view another result, `O` / `P` listen to the source / the result, up and down arrows to move.
+    - For a song already in both libraries, `A` means **Same song** and `R` means **Different songs**. Nothing is added right away: a different song is searched the next time you run the script, with option **1** or **2**.
     - **Add N songs** adds them, oldest first. **Close without adding** adds nothing. Every choice is saved as you go, so option **2** resumes where you left off.
     - Your choices are also remembered for the next plans, in both directions. **Add this one** means that the two songs are the same: neither is proposed again while both are in your libraries. If you remove one of them, it is proposed again under **Sure**, use **Never propose this song** to stop it. **None of them** refuses all the listed results: they are never added by default again, but stay listed under **Not found**. The song is still searched in each new plan, in case a better result appears.
 
 1. **Generated files:**
     - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration and (Spotify only) added date.
-    - `data/plan_to_*.json`: Songs missing from each platform, oldest first. Each item has a `status`:
-        - `pending`: not searched yet (the run was interrupted).
+    - `data/plan_to_*.json`: Songs missing from each platform, oldest first, then the ones already there but to check (`in_library`). Each item has a `status`:
+        - `pending`: not searched yet (the run was interrupted, or you chose "Different songs").
+        - `present`: probably in the library already, nothing to add.
         - `found`: the result number `selected` (from 0) of `candidates` will be added.
         - `not_found`: no search result matched, or you refused them all.
         - `error`: the search or the add failed, see `error`. It is searched again when the plan is resumed.

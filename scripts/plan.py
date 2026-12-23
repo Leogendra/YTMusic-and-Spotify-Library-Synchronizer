@@ -12,6 +12,8 @@ CANDIDATES_KEPT = 5
 NB_WORKERS = 5
 
 
+# "in_library" items are already on the target but the match is not sure, candidates holds the library tracks
+# their status: present (same song) | pending (other song, searched the next time the plan is resolved)
 # item status: pending -> found | not_found | error, found -> added | error, skipped is set in the review
 # a found item adds candidates[selected]
 
@@ -55,15 +57,18 @@ def write_matches(matches):
     write_json(MATCHES_PATH, matches)
 
 
-def matched_tracks(source, target):
+def judged_tracks(source, target):
     """
-    Returns the target tracks accepted by the user for each source id
+    Returns the target tracks accepted by the user, then the target ids refused, for each source id
     """
-    matched = {}
+    accepted = {}
+    refused = {}
     for match in read_matches().values():
         if match["same"]:
-            matched.setdefault(match[source]["id"], []).append(match[target])
-    return matched
+            accepted.setdefault(match[source]["id"], []).append(match[target])
+        else:
+            refused.setdefault(match[source]["id"], set()).add(match[target]["id"])
+    return accepted, refused
 
 
 def _recall_choices(plan, track, candidates, matches):
@@ -83,20 +88,37 @@ def _recall_choices(plan, track, candidates, matches):
     return sorted(candidates, key=lambda candidate: (not candidate["chosen"], "refused" in candidate["comparison"]["rejected_by"]))
 
 
-def create_plan(source, target, tracks):
+def _recall_present(plan, matches):
+    """
+    Applies the choices made on the songs already in the library, e.g. in the review of the other direction
+    """
+    kept = []
+    for item in plan["items"]:
+        if item.get("in_library") and (item["status"] in ("present", "pending")):
+            judged = [matches.get(match_key({plan["source"]: item["source"], plan["target"]: candidate["track"]})) for candidate in item["candidates"]]
+            if any(match and match["same"] for match in judged):
+                continue
+            item["status"] = "present" if (None in judged) else "pending"
+        kept.append(item)
+    plan["items"] = kept
+
+
+def create_plan(source, target, missing, doubtful):
     """
     Leaves out the tracks skipped in a previous review
     """
     skipped = read_skipped().get(source, {})
-    kept = [track for track in tracks if (track["id"] not in skipped)]
-    if (len(kept) < len(tracks)):
-        print(f"{len(tracks) - len(kept)} skipped songs left out, see {SKIPPED_PATH}.")
+    items = [{"source": track, "status": "pending"} for track in missing]
+    items += [{"source": track, "status": "present", "in_library": True, "candidates": candidates} for track, candidates in doubtful]
+    kept = [item for item in items if (item["source"]["id"] not in skipped)]
+    if (len(kept) < len(items)):
+        print(f"{len(items) - len(kept)} skipped songs left out, see {SKIPPED_PATH}.")
 
     return {
         "source": source,
         "target": target,
         "created_at": now_iso(),
-        "items": [{"source": track, "status": "pending"} for track in kept],
+        "items": kept,
     }
 
 
@@ -112,7 +134,7 @@ def _set_result(item, candidates, error):
     """
     Updates the item status and returns the colored result to print
     """
-    for key in ("candidates", "selected", "reviewed", "error"):
+    for key in ("candidates", "selected", "reviewed", "error", "in_library"):
         item.pop(key, None)
 
     if (error is not None):
@@ -130,8 +152,9 @@ def resolve_plan(plan, client, path):
     """
     Searches the pending and failed items on the target, the plan is saved even if interrupted
     """
-    todo = [item for item in plan["items"] if item["status"] in ("pending", "error")]
     matches = read_matches()
+    _recall_present(plan, matches)
+    todo = [item for item in plan["items"] if item["status"] in ("pending", "error")]
     executor = ThreadPoolExecutor(max_workers=NB_WORKERS)
     try:
         futures = {executor.submit(_search, client, item["source"]): item for item in todo}

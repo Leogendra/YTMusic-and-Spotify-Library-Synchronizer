@@ -116,6 +116,7 @@ const STATES = {
     not_found: ["No match", "bad"],
     skipped: ["Never propose", "muted"],
     pending: ["Not searched", "muted"],
+    present: ["Already there", "ok"],
     error: ["Error", "bad"],
 };
 
@@ -149,6 +150,8 @@ function showError(error) {
     $("message").hidden = false;
 }
 
+// in both libraries, but the user said they are not the same song
+const isOther = item => item.in_library && item.status === "pending";
 const tabItems = () => plan.items.filter(item => item.group === tab);
 const formatDuration = ms => ms === null ? "?" : `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, "0")}`;
 const formatDiff = ms => ms === null ? "Unknown" : `${ms > 0 ? "+" : ""}${(ms / 1000).toFixed(1)} s`;
@@ -231,7 +234,7 @@ function renderList() {
     }
     $("list").replaceChildren(...items.map(item => {
         const candidate = item.candidates[defaultCandidate(item)];
-        const [state, color] = STATES[item.status];
+        const [state, color] = isOther(item) ? ["Different songs", "bad"] : STATES[item.status];
         return el("button", {className: "row", onclick: () => open(item), aria: {current: item === current}},
             el("div", {className: "top"},
                 el("span", {className: "name", textContent: `${item.source.title} - ${item.source.artists.join(", ")}`}),
@@ -269,8 +272,10 @@ function renderDetail() {
                 criterion("Duration", formatDiff(candidate.duration_diff_ms), blocks("duration")),
                 criterion("Album (not blocking)", albumsKnown ? `${Math.floor(candidate.album_score)}%` : "Unknown", false)),
             el("p", {
-                className: `verdict ${rejected.length ? "bad" : "ok"}`,
-                textContent: candidate.chosen ? "You accepted it in an earlier review."
+                className: `verdict ${rejected.length || isOther(current) ? "bad" : "ok"}`,
+                textContent: isOther(current) ? "Different songs: this one will be searched the next time you run the script."
+                    : current.in_library ? "Both are in your libraries and look like the same song, so nothing will be added."
+                    : candidate.chosen ? "You accepted it in an earlier review."
                     : blocks("refused") ? "You refused it in an earlier review."
                     : rejected.length ? `Refused automatically: ${rejected.map(reason => REASONS[reason]).join(", ")}.`
                     : "Accepted automatically.",
@@ -278,8 +283,8 @@ function renderDetail() {
     }
 
     nodes.push(el("div", {className: "actions"},
-        button("A", "Add this one", accept, {disabled: !candidate?.addable, className: "primary"}),
-        button("R", "None of them", () => decide("not_found"), {disabled: !candidate}),
+        button("A", current.in_library ? "Same song" : "Add this one", accept, {disabled: !candidate?.addable, className: "primary"}),
+        button("R", current.in_library ? "Different songs" : "None of them", refuse, {disabled: !candidate}),
         button("S", "Never propose this song", () => decide("skipped")),
         button("U", "Undo", undo)));
 
@@ -345,7 +350,11 @@ function decide(status, selected = null) {
 }
 
 function accept() {
-    if (current?.candidates[viewed]?.addable) decide("found", viewed);
+    if (current?.candidates[viewed]?.addable) decide(current.in_library ? "present" : "found", viewed);
+}
+
+function refuse() {
+    if (current?.candidates.length) decide(current.in_library ? "pending" : "not_found");
 }
 
 function undo() {
@@ -376,7 +385,7 @@ document.addEventListener("keydown", event => {
     const digit = event.code.match(/^(?:Digit|Numpad)([1-9])$/);
     const actions = {
         a: accept,
-        r: () => current?.candidates.length && decide("not_found"),
+        r: refuse,
         s: () => decide("skipped"),
         u: undo,
         o: () => $("listen-O")?.click(),

@@ -1,40 +1,19 @@
-from scripts.utils import UNDERLINED, RESET, Track, build_track_index, is_track_in_index, normalize_track, write_json
+from scripts.utils import UNDERLINED, RESET, Track, build_track_index, is_sure, is_track_in_index, normalize_track, write_json
 from scripts.plan import match_key, read_matches, set_skipped, write_matches
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
-import re
 import secrets
 import threading
 import webbrowser
 
 PAGE_PATH = Path(__file__).with_name("review.html")
-# same song at first sight: identical title and artists once normalized, durations within the rounding of YTMusic
-SURE_DURATION_MS = 1000
 # a rejected candidate is worth a look when a single criterion blocks it and the names are close
 NEAR_SCORE = 70
 # enough to recognize the song in a library later
 MATCH_FIELDS = ("id", "title", "artists", "duration_ms")
-# ignored by the matching, but a match where only one title has them needs a look
-VARIANT_WORDS = re.compile(r"\b(version|mix|edit|extended|acoustic|demo|orchestral|slowed|sped|nightcore|cover|karaoke|reprise)\b")
 
 
-
-
-def variants(track):
-    return set(VARIANT_WORDS.findall(track["title"].lower()))
-
-
-def is_sure(source, candidate):
-    comparison = candidate["comparison"]
-    duration_diff = comparison["duration_diff_ms"]
-    # plans written before the choices were remembered have no "chosen"
-    return candidate.get("chosen", False) or (
-        (not comparison["rejected_by"])
-        and (min(comparison["title_score"], comparison["artists_score"]) == 100)
-        and (duration_diff is not None) and (abs(duration_diff) <= SURE_DURATION_MS)
-        and (variants(source) == variants(candidate["track"]))
-    )
 
 
 def is_near(comparison):
@@ -60,15 +39,17 @@ def review_group(item):
 
 def doubt(item):
     """
-    Sort key, the accepted matches first as they are added by default, then the near misses
+    Sort key, the accepted matches first as they are added by default, then the near misses, then the songs already in the library
     """
     if not item.get("candidates"):
-        return (2, 0, 0)
+        return (3, 0, 0)
     comparisons = [candidate["comparison"] for candidate in item["candidates"]]
     accepted = not comparisons[0]["rejected_by"]
     comparison = comparisons[0] if accepted else next(filter(is_near, comparisons), comparisons[0])
     score = comparison["title_score"] + comparison["artists_score"]
     duration_diff = abs(comparison["duration_diff_ms"] or 0)
+    if item.get("in_library"):
+        return (2, score, -duration_diff)
     return (0, score, -duration_diff) if accepted else (1, -score, duration_diff)
 
 
@@ -141,6 +122,7 @@ class Review:
                 {
                     **self._state(index),
                     "group": review_group(item),
+                    "in_library": item.get("in_library", False),
                     "error": item.get("error"),
                     "source": item["source"],
                     "candidates": [
@@ -168,9 +150,10 @@ class Review:
         items = self.plan["items"]
         if (type(index) is not int) or not (0 <= index < len(items)) or (items[index]["status"] == "added"):
             raise ValueError("unknown item")
-        if (status not in ("found", "not_found", "skipped")):
+        # a song already in the library is the same or another one, there is nothing to add
+        if (status not in (("present", "pending", "skipped") if items[index].get("in_library") else ("found", "not_found", "skipped"))):
             raise ValueError("unknown status")
-        if (status == "found"):
+        if (status in ("found", "present")):
             candidates = items[index].get("candidates", [])
             if (type(selected) is not int) or not (0 <= selected < len(candidates)) or (candidates[selected]["add_ref"] is None):
                 raise ValueError("candidate cannot be added")

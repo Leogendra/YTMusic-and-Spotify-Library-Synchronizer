@@ -10,6 +10,10 @@ VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|live)\b")
 TITLE_THRESHOLD = 90
 ARTISTS_THRESHOLD = 90
 DURATION_TOLERANCE_MS = 3000
+# same song at first sight: identical title and artists once normalized, durations within the rounding of YTMusic
+SURE_DURATION_MS = 1000
+# ignored by the matching, but a match where only one title has them needs a look
+VARIANT_WORDS = re.compile(r"\b(version|mix|edit|extended|acoustic|demo|orchestral|slowed|sped|nightcore|cover|karaoke|reprise)\b")
 
 # ANSI codes for the terminal
 RED = "\033[91m"
@@ -174,6 +178,22 @@ def rank_candidates(track: Track, results: list[tuple[Track, str | None]]) -> li
     return sorted(candidates, key=closeness, reverse=True)
 
 
+def variants(track):
+    return set(VARIANT_WORDS.findall(track["title"].lower()))
+
+
+def is_sure(source, candidate):
+    comparison = candidate["comparison"]
+    duration_diff = comparison["duration_diff_ms"]
+    # plans written before the choices were remembered have no "chosen"
+    return candidate.get("chosen", False) or (
+        (not comparison["rejected_by"])
+        and (min(comparison["title_score"], comparison["artists_score"]) == 100)
+        and (duration_diff is not None) and (abs(duration_diff) <= SURE_DURATION_MS)
+        and (variants(source) == variants(candidate["track"]))
+    )
+
+
 def add_duration(durations_by_key, track):
     # a key can hold several durations, e.g. a single and its extended mix
     durations_by_key.setdefault((track.title, track.artists), []).append(track.duration_ms)
@@ -193,36 +213,54 @@ def build_track_index(tracks):
     return normalized, titles, durations_by_key
 
 
-def is_track_in_index(track, index):
-    normalized, titles, durations_by_key = index
-    if has_exact_match(track, durations_by_key):
-        return True
-
+def close_titles(track, titles):
     # same_track requires the title score, so it doubles as a prefilter computed in C
-    # an exact key with a distant duration lands here too, and same_track rejects it
     hits = process.extract(
         track.title, titles, scorer=fuzz.token_sort_ratio, processor=default_process,
         score_cutoff=TITLE_THRESHOLD, limit=None,
     )
-    return any(same_track(track, normalized[i]) for _, _, i in hits)
+    return [i for _, _, i in hits]
 
 
-def find_missing(source_tracks: list[Track], target_tracks: list[Track], matched: dict[str, list[Track]]) -> list[Track]:
+def is_track_in_index(track, index):
+    normalized, titles, durations_by_key = index
+    # an exact key with a distant duration is compared too, and same_track rejects it
+    return has_exact_match(track, durations_by_key) or any(same_track(track, normalized[i]) for i in close_titles(track, titles))
+
+
+def find_missing(
+    source_tracks: list[Track], target_tracks: list[Track], accepted: dict[str, list[Track]], refused: dict[str, set[str]],
+) -> tuple[list[Track], list[tuple[Track, list[Candidate]]]]:
     """
-    Returns the source tracks missing from the target, in source order
-    matched gives the target tracks accepted by the user for a source id, any of them in the target is enough
+    Returns the source tracks missing from the target, and those present without being sure with their target tracks
+    accepted gives the target tracks accepted by the user for a source id, any of them in the target is enough
+    refused gives the target ids refused by the user for a source id, they do not count as present
     """
     missing = []
+    doubtful = []
     seen: dict[tuple[str, tuple[str, ...]], list[int | None]] = {}
     target_index = build_track_index(target_tracks)
+    normalized_targets, titles, _ = target_index
 
     for track in source_tracks:
         normalized = normalize_track(track)
         # "Overcompensate" and "Overcompensate (edit)" share a key, only a close duration is a duplicate
-        if not has_exact_match(normalized, seen):
-            add_duration(seen, normalized)
-            equivalents = [normalized, *map(normalize_track, matched.get(track["id"], []))]
-            if not any(is_track_in_index(equivalent, target_index) for equivalent in equivalents):
-                missing.append(track)
+        if has_exact_match(normalized, seen):
+            continue
+        add_duration(seen, normalized)
+        if any(is_track_in_index(normalize_track(match), target_index) for match in accepted.get(track["id"], [])):
+            continue
 
-    return missing
+        refused_ids = refused.get(track["id"], set())
+        present = [
+            target_tracks[i] for i in close_titles(normalized, titles)
+            if same_track(normalized, normalized_targets[i]) and (target_tracks[i]["id"] not in refused_ids)
+        ]
+        # already in the library, so the add_ref is never used
+        candidates = rank_candidates(track, [(match, match["id"]) for match in present])
+        if not candidates:
+            missing.append(track)
+        elif not any(is_sure(track, candidate) for candidate in candidates):
+            doubtful.append((track, candidates))
+
+    return missing, doubtful
