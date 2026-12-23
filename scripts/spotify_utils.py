@@ -1,4 +1,5 @@
 from scripts.utils import Track, Candidate, search_title, rank_candidates
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.parse
 import requests
 import base64
@@ -7,6 +8,7 @@ import threading
 import secrets
 import time
 import json
+import webbrowser
 
 SCOPE = "user-library-read user-library-modify playlist-read-private"
 TOKEN_PATH = "tokens/spotify_token.json"
@@ -20,6 +22,39 @@ YELLOW = "\033[93m"
 RESET = "\033[0m"
 
 
+
+
+def make_callback_handler(path, state, received):
+    """
+    Stores the parameters of the Spotify redirect in received, a later redirect replaces them
+    """
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            params = dict(urllib.parse.parse_qsl(url.query))
+            # any website open in the browser can reach a local port, only the redirect knows the state
+            if (url.path != path) or (params.get("state") != state) or not (params.keys() & {"code", "error"}):
+                self._send(404, "Not found.")
+                return
+            received.clear()
+            received.update(params)
+            result = "Spotify access refused." if ("error" in params) else "Spotify access allowed."
+            self._send(200, f"{result} Go back to the terminal and press Enter.")
+
+
+        def _send(self, status, text):
+            body = text.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
 
 
 class SpotifyManager:
@@ -41,7 +76,7 @@ class SpotifyManager:
         print(f"Spotify token is valid ({account_name}).")
 
 
-    def get_auth_url(self, scopes, code_challenge):
+    def get_auth_url(self, scopes, code_challenge, state):
         scopes = urllib.parse.quote(scopes)
         return (
             "https://accounts.spotify.com/authorize"
@@ -51,6 +86,7 @@ class SpotifyManager:
             f"&scope={scopes}"
             f"&code_challenge_method=S256"
             f"&code_challenge={code_challenge}"
+            f"&state={state}"
         )
 
 
@@ -61,12 +97,53 @@ class SpotifyManager:
         return verifier, challenge
 
 
-    def _parse_auth_code(self, raw_code):
+    def _parse_callback(self, text):
         # accept a bare code, "code=...", or the full callback URL
-        code = raw_code.strip()
-        if "code=" in code:
-            code = code.split("code=", 1)[1]
-        return code.split("&", 1)[0]
+        text = text.strip()
+        params = dict(urllib.parse.parse_qsl(text.split("?", 1)[-1]))
+        return params if (params.keys() & {"code", "error"}) else {"code": text.split("&", 1)[0]}
+
+
+    def _ask_auth_code(self, code_challenge):
+        """
+        Returns the code received by a local server, or pasted when the browser cannot reach it
+        """
+        state = secrets.token_urlsafe(16)
+        auth_url = self.get_auth_url(SCOPE, code_challenge, state)
+        redirect = urllib.parse.urlsplit(self.redirect_uri)
+        received = {}
+        try:
+            server = ThreadingHTTPServer(
+                (redirect.hostname, redirect.port), make_callback_handler(redirect.path, state, received)
+            )
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        except OSError as e:
+            server = None
+            print(f"{YELLOW}Port {redirect.port} is not available ({e.strerror}), you will have to paste the URL.{RESET}")
+
+        print(f"{YELLOW}Visit this link and allow access:{RESET}")
+        print(auth_url)
+        webbrowser.open(auth_url)
+
+        try:
+            while not received:
+                # a single input() for both ways, a thread left waiting on it would steal the next answer
+                text = input("Then press Enter, or paste the URL you are redirected to if the page does not load: ")
+                if text.strip():
+                    received = self._parse_callback(text)
+                elif not received:
+                    print("Nothing received from Spotify yet.")
+        finally:
+            if server:
+                server.shutdown()
+                server.server_close()
+
+        if ("error" in received):
+            raise RuntimeError(f"Spotify access refused: {received['error']}. Run again to retry.")
+        # a bare code has no state
+        if (received.get("state", state) != state):
+            raise RuntimeError("The pasted URL comes from another login link. Run again and use the new link.")
+        return received["code"]
 
 
     def _load_token_file(self):
@@ -109,10 +186,7 @@ class SpotifyManager:
                 return
 
         code_verifier, code_challenge = self._generate_pkce_pair()
-        token_url = self.get_auth_url(SCOPE, code_challenge)
-        print(f"{YELLOW}Visit this link, allow access, then paste the URL you are redirected to (or its code= value):{RESET}")
-        print(token_url)
-        code = self._parse_auth_code(input("code="))
+        code = self._ask_auth_code(code_challenge)
 
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         data = {
@@ -144,7 +218,7 @@ class SpotifyManager:
             self._save_token_file(token_data)
         else:
             raise RuntimeError(
-                f"Error while fetching access token: {response.status_code} {response.text}.\nPaste the full URL after allowing Spotify to connect to your account."
+                f"Error while fetching access token: {response.status_code} {response.text}.\nRun again to get a new link."
             )
 
 

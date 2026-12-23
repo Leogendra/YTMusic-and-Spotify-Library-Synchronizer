@@ -35,7 +35,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
 
 1. The script then connects to your Spotify account.
 
-1. An URL is generated. Open the URL in your browser, it should redirect you to another URL starting with `http://127.0.0.1:5500/callback?code=`. Copy the code after `?code=`, and paste it into the terminal. A refresh token is stored so the script can renew access automatically.
+1. A Spotify page opens in your browser (its link is also printed in the terminal). Allow access, then press Enter in the terminal. If the page you are redirected to does not load (port 5500 already used, or browser on another computer), copy its full URL, starting with `http://127.0.0.1:5500/callback?code=`, and paste it in the terminal. A refresh token is stored so the script can renew access automatically.
 
 1. You are now ready to use the synchronizer!
 
