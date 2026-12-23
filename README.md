@@ -66,7 +66,7 @@ Python 3.10 or newer is required.
     - Songs are sorted in tabs:
         - **To check**: matches accepted without being identical, then results refused by a single criterion, then songs already in both libraries but not identical. Start here.
         - **Not found**: no close result. The best refused ones are still listed.
-        - **Sure**: same title and artists, durations within 1 second, or a match you accepted in an earlier review.
+        - **Sure**: same title, version and artists, durations within 1 second, or a match you accepted in an earlier review.
         - **Not searched**: the search failed. Resume the plan to search again.
     - Each pair shows the title, artists, duration and album comparison. The criteria that refused it are in red, and the words that differ are highlighted. A heart shows on which platform the song is already liked (a song in your YTMusic library counts as liked), hover it for the date on Spotify.
     - Accepted matches are added unless you change them, even if you did not review them.

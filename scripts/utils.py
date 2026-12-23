@@ -12,8 +12,19 @@ ARTISTS_THRESHOLD = 90
 DURATION_TOLERANCE_MS = 3000
 # same song at first sight: identical title and artists once normalized, durations within the rounding of YTMusic
 SURE_DURATION_MS = 1000
-# ignored by the matching, but a match where only one title has them needs a look
-VARIANT_WORDS = re.compile(r"\b(version|mix|edit|extended|acoustic|demo|orchestral|slowed|sped|nightcore|cover|karaoke|reprise)\b")
+# an annotation with one of these words names a version: "(Sped Up)", " - Gravagerz Version"
+RECORDING_WORDS = set(
+    "remix instrumental inst live sped speed slowed nightcore acoustic acoustique demo orchestral cover karaoke reprise stripped "
+    "unplugged lofi rework vip dub parody hardstyle techno piano reverb looped cinematic bit epic".split()
+)
+# same recording with another length, a different song only if the durations differ too
+LENGTH_WORDS = set("edit extended radio single club".split())
+GENERIC_WORDS = set("version mix ver".split())
+# they do not tell two versions apart: "Original Version", "Album Version"
+NEUTRAL_WORDS = set(
+    "original album stereo mono explicit clean official audio remaster remastered bonus track "
+    "the a an of and x vs by in at from up down to s".split()
+)
 
 # ANSI codes for the terminal
 RED = "\033[91m"
@@ -33,10 +44,16 @@ class Track(TypedDict):
     cover: str | None  # image URL
 
 
+class Version(NamedTuple):
+    recording: frozenset[str]  # {"diplo", "remix"}, empty for the original
+    length: frozenset[str]  # {"extended"}
+
+
 class NormalizedTrack(NamedTuple):
     title: str
     artists: tuple[str, ...]
     duration_ms: int | None
+    version: Version
 
 
 class Comparison(TypedDict):
@@ -100,10 +117,46 @@ def search_title(name):
     return remove_parentesis(remove_suffix(name))
 
 
+def annotations(title):
+    # what follows the title in parenthesis, brackets or after " - ", except the featured artists and the origin
+    title = re.sub(r"\b(lo|low)[ -]fi\b", "lofi", title.lower())
+    parts = [part.strip() for part in re.split(r"[()\[\]]| - ", title)[1:]]
+    return {part for part in parts if part and not re.match(r"(feat|ft|featuring|with|avec|from)\b", part)}
+
+
+def annotation_words(annotation):
+    return set(re.findall(r"[^\W\d_]+", annotation))
+
+
+def names_version(words):
+    return bool(words & (RECORDING_WORDS | LENGTH_WORDS | GENERIC_WORDS))
+
+
+def find_version(title) -> Version:
+    recording = set()
+    length = set()
+    for words in map(annotation_words, annotations(title)):
+        if names_version(words):
+            length |= words & LENGTH_WORDS
+            # the other words name the version: "gravagerz", "diplo", "english"
+            recording |= words - LENGTH_WORDS - GENERIC_WORDS - NEUTRAL_WORDS
+    return Version(frozenset(recording), frozenset(length))
+
+
+def unknown_annotations(title):
+    # "(Spin Session)" can be another version or only a subtitle
+    unknown = set()
+    for annotation in annotations(title):
+        words = annotation_words(annotation)
+        if (words - NEUTRAL_WORDS) and not names_version(words):
+            unknown.add(annotation)
+    return unknown
+
+
 def normalize_track(track: Track) -> NormalizedTrack:
     title = clean_name(remove_parentesis(remove_suffix(track["title"])).lower())
     artists = tuple(clean_name(artist.lower()) for artist in track["artists"])
-    return NormalizedTrack(title, artists, track.get("duration_ms"))
+    return NormalizedTrack(title, artists, track.get("duration_ms"), find_version(track["title"]))
 
 
 def close_durations(duration_a, duration_b):
@@ -122,13 +175,20 @@ def compare_tracks(track_a: NormalizedTrack, track_b: NormalizedTrack) -> Compar
     rejected_by = []
 
     # the duration only vetoes, same artist and close duration is still often another song
-    if not close_durations(track_a.duration_ms, track_b.duration_ms):
+    other_length = not close_durations(track_a.duration_ms, track_b.duration_ms)
+    if other_length:
         rejected_by.append("duration")
 
+    # a remix, a live or a sped up is a different track, the title can also have the keyword out of an annotation
+    if (
+        (track_a.version.recording != track_b.version.recording)
+        or (other_length and (track_a.version.length != track_b.version.length))
+        or (set(VERSION_KEYWORDS.findall(track_a.title)) != set(VERSION_KEYWORDS.findall(track_b.title)))
+    ):
+        rejected_by.append("version")
+
     if not exact:
-        # a remix or a live is a different track, so is "part 1" against "part 2"
-        if set(VERSION_KEYWORDS.findall(track_a.title)) != set(VERSION_KEYWORDS.findall(track_b.title)):
-            rejected_by.append("version")
+        # "part 1" against "part 2"
         if set(re.findall(r"\d+", track_a.title)) != set(re.findall(r"\d+", track_b.title)):
             rejected_by.append("number")
 
@@ -178,10 +238,6 @@ def rank_candidates(track: Track, results: list[tuple[Track, str | None]]) -> li
     return sorted(candidates, key=closeness, reverse=True)
 
 
-def variants(track):
-    return set(VARIANT_WORDS.findall(track["title"].lower()))
-
-
 def is_sure(source, candidate):
     comparison = candidate["comparison"]
     duration_diff = comparison["duration_diff_ms"]
@@ -190,17 +246,18 @@ def is_sure(source, candidate):
         (not comparison["rejected_by"])
         and (min(comparison["title_score"], comparison["artists_score"]) == 100)
         and (duration_diff is not None) and (abs(duration_diff) <= SURE_DURATION_MS)
-        and (variants(source) == variants(candidate["track"]))
+        and (find_version(source["title"]) == find_version(candidate["track"]["title"]))
+        and (unknown_annotations(source["title"]) == unknown_annotations(candidate["track"]["title"]))
     )
 
 
 def add_duration(durations_by_key, track):
     # a key can hold several durations, e.g. a single and its extended mix
-    durations_by_key.setdefault((track.title, track.artists), []).append(track.duration_ms)
+    durations_by_key.setdefault((track.title, track.artists, track.version), []).append(track.duration_ms)
 
 
 def has_exact_match(track, durations_by_key):
-    durations = durations_by_key.get((track.title, track.artists), [])
+    durations = durations_by_key.get((track.title, track.artists, track.version), [])
     return any(close_durations(track.duration_ms, duration) for duration in durations)
 
 
@@ -238,7 +295,7 @@ def find_missing(
     """
     missing = []
     doubtful = []
-    seen: dict[tuple[str, tuple[str, ...]], list[int | None]] = {}
+    seen: dict[tuple[str, tuple[str, ...], Version], list[int | None]] = {}
     target_index = build_track_index(target_tracks)
     normalized_targets, titles, _ = target_index
 
