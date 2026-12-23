@@ -201,10 +201,10 @@ def print_menu(libraries, plans):
     for number, plan in enumerate(plans, start=1):
         print(f"{number}. {direction_name(plan)}   {count_missing(plan)} missing")
     print("3. Both")
-    print("4. Refresh        (fetch the libraries, search the new songs)")
-    print("5. Full refresh   (fetch the libraries, search all songs again)")
-    print("6. Clean up       (fetch the libraries, remove the songs that cannot be played anymore)")
-    print("7. Mirror         (fetch the libraries, remove from one the songs that are not in the other)")
+    print("4. Refresh        (Fetch the libraries and new songs)")
+    print("5. Full refresh   (Fetch all songs again)")
+    print("6. Clean up       (Remove the songs that cannot be played anymore)")
+    print("7. Mirror         (Remove songs to match one library with another)")
     print("8. Quit")
 
 
