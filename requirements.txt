@@ -1,4 +1,4 @@
-ytmusicapi
-requests
-python-dotenv
-rapidfuzz
+ytmusicapi>=1.12.4,<2
+requests>=2.34,<3
+python-dotenv>=1.2,<2
+rapidfuzz>=3.14,<5
