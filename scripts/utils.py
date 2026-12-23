@@ -69,11 +69,6 @@ def read_json(path):
         return json.load(file)
 
 
-def create_folder(filePath):
-    if not os.path.exists(filePath):
-        os.makedirs(filePath)
-
-
 def clean_name(name):
     # "jay-z" -> "jay z", not "jayz"
     name = name.replace("-", " ").replace(",", "").strip()

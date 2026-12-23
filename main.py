@@ -1,4 +1,4 @@
-from scripts.utils import UNDERLINED, RESET, create_folder, write_json, read_json, now_iso, find_missing
+from scripts.utils import UNDERLINED, RESET, write_json, read_json, now_iso, find_missing
 from scripts.plan import plan_path, create_plan, resolve_plan, apply_plan
 from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
@@ -36,8 +36,8 @@ if __name__ == "__main__":
     client_secret = os.getenv('SPOTIFY_CLIENT_SECRET')
     redirect_uri = "http://127.0.0.1:5500/callback"
 
-    create_folder("data/")
-    create_folder("tokens/")
+    os.makedirs("data/", exist_ok=True)
+    os.makedirs("tokens/", exist_ok=True)
     # session cookies and tokens, no effect on Windows
     os.chmod("tokens/", 0o700)
 
