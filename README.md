@@ -7,6 +7,8 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
 
 ## **Installation and setup**
 
+Python 3.10 or newer is required.
+
 1. Clone this repository
 
 1. Install the dependencies:
