@@ -1,4 +1,4 @@
-from scripts.utils import create_folder, write_json, read_json, now_iso, find_missing
+from scripts.utils import UNDERLINED, RESET, create_folder, write_json, read_json, now_iso, find_missing
 from scripts.plan import plan_path, create_plan, resolve_plan, apply_plan
 from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
@@ -9,8 +9,6 @@ from dotenv import load_dotenv
 import os
 
 load_dotenv()
-UNDERLINED = "\033[4m"
-RESET = "\033[0m"
 
 
 

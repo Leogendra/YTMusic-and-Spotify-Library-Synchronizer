@@ -12,6 +12,13 @@ ARTISTS_THRESHOLD = 90
 DURATION_TOLERANCE_MS = 3000
 CANDIDATES_KEPT = 5
 
+# ANSI codes for the terminal
+RED = "\033[91m"
+GREEN = "\033[92m"
+YELLOW = "\033[93m"
+UNDERLINED = "\033[4m"
+RESET = "\033[0m"
+
 
 class Track(TypedDict):
     id: str

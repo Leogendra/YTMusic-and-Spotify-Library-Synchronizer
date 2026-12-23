@@ -1,4 +1,4 @@
-from scripts.utils import Track, build_track_index, is_track_in_index, normalize_track, write_json
+from scripts.utils import UNDERLINED, RESET, Track, build_track_index, is_track_in_index, normalize_track, write_json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -14,8 +14,6 @@ SURE_DURATION_MS = 1000
 NEAR_SCORE = 70
 # ignored by the matching, but a match where only one title has them needs a look
 VARIANT_WORDS = re.compile(r"\b(version|mix|edit|extended|acoustic|demo|orchestral|slowed|sped|nightcore|cover|karaoke|reprise)\b")
-UNDERLINED = "\033[4m"
-RESET = "\033[0m"
 
 
 

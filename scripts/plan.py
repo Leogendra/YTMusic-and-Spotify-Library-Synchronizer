@@ -1,4 +1,4 @@
-from scripts.utils import write_json, read_json, now_iso
+from scripts.utils import RED, GREEN, YELLOW, RESET, write_json, read_json, now_iso
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 
@@ -7,10 +7,6 @@ PLAN_PATH = "data/plan_to_{}.json"
 SKIPPED_PATH = "data/skipped.json"
 # searches only, the adds stay sequential to keep the oldest first order
 NB_WORKERS = 5
-RED = "\033[91m"
-GREEN = "\033[92m"
-YELLOW = "\033[93m"
-RESET = "\033[0m"
 
 
 # item status: pending -> found | not_found | error, found -> added | error, skipped is set in the review

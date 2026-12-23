@@ -1,4 +1,4 @@
-from scripts.utils import Track, Candidate, search_title, rank_candidates
+from scripts.utils import YELLOW, RESET, Track, Candidate, search_title, rank_candidates
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.parse
 import requests
@@ -18,8 +18,6 @@ MAX_RETRIES = 4
 DEFAULT_RETRY_AFTER = 5
 # beyond this, the app is throttled for a long time, waiting is pointless
 MAX_RETRY_AFTER = 120
-YELLOW = "\033[93m"
-RESET = "\033[0m"
 
 
 
