@@ -54,23 +54,19 @@ Python 3.10 or newer is required.
     ```
     Spotify: 727 songs   YTMusic: 796 songs   (fetched 2h ago)
 
-    1. Spotify -> YTMusic   140 ready to add, 24 not found, 4 to search
-    2. YTMusic -> Spotify   295 to search, 12 probably there already
+    1. Spotify -> YTMusic   181 missing
+    2. YTMusic -> Spotify   307 missing
     3. Both
     4. Fetch the libraries again
     5. Search all songs again
     6. Quit
     ```
-    - The counts are the songs missing from the target library:
-        - **to search**: missing, but not searched on the target platform yet.
-        - **ready to add**: searched, and a match was found.
-        - **not found**: searched, but no result matched.
-        - **probably there already**: a close song is in the target library, tell on the review page if it is the same.
+    - **missing** counts the songs that are not in the target library. It includes the ones not found on the target platform, and the ones probably there already until you confirm them on the review page.
     - **1** and **2** search the missing songs of one direction, or resume where you left off. **3** searches both directions first, then opens one review after the other.
     - The libraries are kept in `data/` and only fetched again with **4**. Use it when you liked or removed songs since the displayed date. Your review choices are remembered, and the search results are kept for 7 days, so only the new songs are searched.
     - **5** fetches the libraries too, then forgets the search results: every song is searched again the next time you choose a direction.
 
-    - Missing songs are searched on the target platform by title and artist (then in their album on YTMusic, whose song search leaves out many songs that have an official video), and the result is saved in a plan before anything is added. A review page then opens in your browser, see below.
+    - Missing songs are searched on the target platform by title and artist (then in their album on YTMusic, whose song search leaves out many songs that have an official video), and the result is saved in a plan before anything is added. The script then prints the details: **ready to add** (a match was found), **not found** (no result matched), **probably there already** (a close song is in the target library). A review page then opens in your browser, see below.
 
 1. **Review the matches:** the page runs on your computer only, and the script waits for it. Its link is also printed in the terminal.
     - Songs are sorted in tabs:

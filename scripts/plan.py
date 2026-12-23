@@ -248,6 +248,14 @@ def recall_choices(plan, path):
     write_json(path, plan)
 
 
+def count_missing(plan):
+    """
+    Returns the number of songs left to add, with the ones probably there already until the user confirms them
+    """
+    _recall_present(plan, read_matches())
+    return sum(item["status"] not in ("added", "skipped") for item in plan["items"])
+
+
 def describe_plan(plan):
     counts = Counter(item["status"] for item in plan["items"])
     # plans written before "left_out" do not have it

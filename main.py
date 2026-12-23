@@ -1,5 +1,5 @@
 from scripts.utils import PLATFORM_NAMES, RED, YELLOW, RESET, write_json, read_json, now_iso, find_missing
-from scripts.plan import plan_path, judged_tracks, create_plan, resolve_plan, recall_choices, clear_searches, describe_plan, apply_plan
+from scripts.plan import plan_path, judged_tracks, create_plan, resolve_plan, recall_choices, clear_searches, count_missing, describe_plan, apply_plan
 from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
@@ -87,7 +87,7 @@ def print_menu(libraries, plans):
     songs = "   ".join(f"{name}: {len(libraries[platform]['tracks'])} songs" for platform, name in PLATFORM_NAMES.items())
     print(f"\n{songs}   ({fetched})\n")
     for number, plan in enumerate(plans, start=1):
-        print(f"{number}. {direction_name(plan)}   {describe_plan(plan)}")
+        print(f"{number}. {direction_name(plan)}   {count_missing(plan)} missing")
     print("3. Both")
     print("4. Fetch the libraries again")
     print("5. Search all songs again")
