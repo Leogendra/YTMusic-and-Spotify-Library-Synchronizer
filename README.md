@@ -89,6 +89,8 @@ Python 3.10 or newer is required.
 ## **Troubleshooting**
 If your YTMusic session has expired, the script says that YTMusic refused `tokens/browser.json` and asks for new headers. Follow the YTMusic setup steps above again.
 
+If YTMusic still fails with new headers, YouTube may have changed its API. Update the dependencies with `pip install -U -r requirements.txt`.
+
 ---
 
 ## **Contributions**
