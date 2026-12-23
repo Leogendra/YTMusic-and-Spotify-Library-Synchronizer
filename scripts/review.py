@@ -1,4 +1,4 @@
-from scripts.utils import write_json
+from scripts.utils import Track, build_track_index, is_track_in_index, normalize_track, write_json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -74,9 +74,10 @@ class Review:
     """
     Choices made on the page, each one is written to the plan right away
     """
-    def __init__(self, plan, path):
+    def __init__(self, plan, path, target_library):
         self.plan = plan
         self.path = path
+        self.target_index = None if (target_library is None) else build_track_index(target_library)
         self.history = []
         self.lock = threading.Lock()
         self.finished = threading.Event()
@@ -91,6 +92,13 @@ class Review:
             "selected": item.get("selected"),
             "reviewed": item.get("reviewed", False),
         }
+
+
+    def _is_liked(self, track):
+        # None when the target library is unknown
+        if (self.target_index is None):
+            return None
+        return is_track_in_index(normalize_track(track), self.target_index)
 
 
     def to_page(self):
@@ -110,6 +118,7 @@ class Review:
                             "album_score": candidate["album_score"],
                             "near": is_near(candidate["comparison"]),
                             "addable": candidate["add_ref"] is not None,
+                            "liked": self._is_liked(candidate["track"]),
                             **candidate["comparison"],
                         }
                         for candidate in item.get("candidates", [])
@@ -215,14 +224,15 @@ def make_handler(review, token):
     return Handler
 
 
-def review_plan(plan, path):
+def review_plan(plan, path, target_library: list[Track] | None = None) -> bool:
     """
     Opens the review page and waits for the user, returns True if the found songs must be added
+    target_library only marks the results already liked
     """
     if not any(item.get("candidates") and (item["status"] != "added") for item in plan["items"]):
         return False
 
-    review = Review(plan, path)
+    review = Review(plan, path, target_library)
     token = secrets.token_urlsafe(16)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(review, token))
     threading.Thread(target=server.serve_forever, daemon=True).start()

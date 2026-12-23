@@ -62,7 +62,7 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
         - **Not found**: no close result. The best refused ones are still listed.
         - **Sure**: same title and artists, durations within 1 second.
         - **Not searched**: the search failed. Resume the plan to search again.
-    - Each pair shows the title, artists, duration and album comparison. The criteria that refused it are in red, and the words that differ are highlighted.
+    - Each pair shows the title, artists, duration and album comparison. The criteria that refused it are in red, and the words that differ are highlighted. A heart shows on which platform the song is already liked (a song in your YTMusic library counts as liked), hover it for the date on Spotify.
     - Accepted matches are added unless you change them, even if you did not review them.
     - Shortcuts: `A` add this one, `R` none of them, `S` never propose this song, `U` undo, `1` to `5` view another result, `O` / `P` listen to the source / the result, up and down arrows to move.
     - **Add N songs** adds them, oldest first. **Close without adding** adds nothing. Every choice is saved as you go, so option **2** resumes where you left off.

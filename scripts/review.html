@@ -61,6 +61,7 @@ mark { background: var(--bad-bg); color: inherit; border-radius: 3px; padding: 0
 .criterion.blocks { border-color: var(--bad); background: var(--bad-bg); }
 .criterion b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
 .criterion span { font-size: 13px; }
+.platform { display: flex; justify-content: space-between; gap: 10px; }
 .verdict { margin: 0 0 14px; font-weight: 600; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -174,11 +175,22 @@ function diffText(text, other) {
     );
 }
 
-function trackCard(track, platform, other, key) {
+// a YTMusic library song counts as liked, null when the library is unknown
+function likedBadge(liked, addedAt) {
+    if (liked === null) return null;
+    return el("span", {
+        className: liked ? "liked ok" : "liked muted",
+        title: addedAt ? `Liked on ${new Date(addedAt).toLocaleString()}` : "",
+        // U+FE0E keeps the heart as text, not as an emoji
+        textContent: liked ? "\u2665\uFE0E Liked" : "\u2661\uFE0E Not liked",
+    });
+}
+
+function trackCard(track, platform, liked, other, key) {
     const {name, url} = PLATFORMS[platform];
     const line = field => other ? diffText(field(track), field(other)) : [field(track)];
     return el("div", {className: "card"},
-        el("div", {className: "muted", textContent: name}),
+        el("div", {className: "platform"}, el("span", {className: "muted", textContent: name}), likedBadge(liked, track.added_at)),
         track.cover ? el("img", {src: track.cover, alt: ""}) : el("div", {className: "nocover"}),
         el("div", {className: "title"}, ...line(t => t.title)),
         el("div", {}, ...line(t => t.artists.join(", "))),
@@ -240,9 +252,9 @@ function renderDetail() {
     const {source, candidates} = current;
     const candidate = candidates[viewed];
     const nodes = [el("div", {className: "pair"},
-        trackCard(source, plan.source, candidate?.track, "O"),
+        trackCard(source, plan.source, true, candidate?.track, "O"),
         candidate
-            ? trackCard(candidate.track, plan.target, source, "P")
+            ? trackCard(candidate.track, plan.target, candidate.liked, source, "P")
             : el("div", {className: "card empty", textContent: current.error || "The search returned no result."}),
     )];
 

@@ -14,12 +14,21 @@ RESET = "\033[0m"
 
 
 
+def library_path(platform):
+    return f"data/library_{platform}.json"
+
+
 def save_library(platform, tracks):
-    write_json(f"data/library_{platform}.json", {
+    write_json(library_path(platform), {
         "platform": platform,
         "fetched_at": now_iso(),
         "tracks": tracks,
     })
+
+
+def read_library(platform):
+    # the user can resume a plan after deleting the library file
+    return read_json(library_path(platform))["tracks"] if os.path.exists(library_path(platform)) else None
 
 
 if __name__ == "__main__":
@@ -94,7 +103,7 @@ if __name__ == "__main__":
         counts = Counter(item["status"] for item in plan["items"])
         print(f"\n{target}: " + ", ".join(f"{count} {status}" for status, count in counts.items()))
 
-        if review_plan(plan, plan_path(target)):
+        if review_plan(plan, plan_path(target), read_library(target)):
             apply_plan(clients[target], plan_path(target))
         else:
             print(f"Nothing added to {target}, your choices are saved in {UNDERLINED}{plan_path(target)}{RESET}.")
