@@ -3,6 +3,7 @@ from scripts.plan import plan_path, create_plan, resolve_plan, apply_plan
 from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from dotenv import load_dotenv
 import os
@@ -74,15 +75,15 @@ if __name__ == "__main__":
     print()
     plans = {}
     if (choice == "1"):
-        print("Fetching library songs from YTMusic...", end=" ", flush=True)
-        libraries = {"ytmusic": ytmusic.get_library_songs()}
-        print(f"Found {len(libraries['ytmusic'])} songs.")
-
-        print("Fetching liked songs from Spotify...", end=" ", flush=True)
-        libraries["spotify"] = spotify.get_liked_songs()
-        print(f"Found {len(libraries['spotify'])} songs.")
+        print("Fetching library songs from YTMusic and liked songs from Spotify...", flush=True)
+        # the clients share no state, Spotify stays in the main thread so Ctrl+C stops its retries
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            ytmusic_songs = executor.submit(ytmusic.get_library_songs)
+            spotify_songs = spotify.get_liked_songs()
+        libraries = {"ytmusic": ytmusic_songs.result(), "spotify": spotify_songs}
 
         for platform, tracks in libraries.items():
+            print(f"Found {len(tracks)} songs on {platform}.")
             save_library(platform, tracks)
 
         for source, target in directions:
