@@ -108,7 +108,7 @@ def resolve_plan(plan, client, path):
         write_json(path, plan)
 
 
-def apply_plan(client, path, batch_size=50):
+def apply_plan(client, path):
     """
     Adds the found items in plan order (oldest first), the plan is saved after each batch
     """
@@ -117,8 +117,8 @@ def apply_plan(client, path, batch_size=50):
     found = [item for item in plan["items"] if item["status"] == "found"]
     added = 0
 
-    for start in range(0, len(found), batch_size):
-        batch = found[start:start + batch_size]
+    for start in range(0, len(found), client.ADD_BATCH_SIZE):
+        batch = found[start:start + client.ADD_BATCH_SIZE]
         try:
             client.add([item["candidates"][item["selected"]]["add_ref"] for item in batch])
         except Exception as e:

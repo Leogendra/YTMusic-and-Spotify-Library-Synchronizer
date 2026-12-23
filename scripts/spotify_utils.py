@@ -23,6 +23,10 @@ RESET = "\033[0m"
 
 
 class SpotifyManager:
+    # maximum of PUT /me/library
+    ADD_BATCH_SIZE = 40
+
+
     def __init__(self, client_id, client_secret, redirect_uri):
         self.client_id = client_id
         self.client_secret = client_secret
@@ -338,6 +342,10 @@ class SpotifyManager:
 
 
     def add(self, track_ids):
-        response = self._request("PUT", "https://api.spotify.com/v1/me/tracks", json={"ids": track_ids})
+        # PUT /me/tracks is removed for development mode apps
+        uris = ",".join(f"spotify:track:{track_id}" for track_id in track_ids)
+        response = self._request("PUT", "https://api.spotify.com/v1/me/library", params={"uris": uris})
         if (not response.ok):
             raise self._api_error("Error while liking songs on Spotify", response)
+        # like dates are precise to the second, two batches must not share one or their order is lost
+        time.sleep(1.1)

@@ -7,6 +7,9 @@ import json
 
 
 class YTMusicManager:
+    ADD_BATCH_SIZE = 50
+
+
     def __init__(self, auth_file="tokens/browser.json"):
         self.auth_file = auth_file
         self.ytmusic = None
