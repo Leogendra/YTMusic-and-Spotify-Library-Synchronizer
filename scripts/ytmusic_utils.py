@@ -1,4 +1,4 @@
-from scripts.utils import Track, search_title, best_match
+from scripts.utils import Track, Candidate, search_title, rank_candidates
 from ytmusicapi import YTMusic
 import threading
 import json
@@ -63,6 +63,7 @@ class YTMusicManager:
 
     def _to_track(self, song: dict) -> Track:
         duration = song.get("duration_seconds")
+        thumbnails = song.get("thumbnails") or []
         return {
             "id": song["videoId"],
             "title": song["title"],
@@ -71,6 +72,8 @@ class YTMusicManager:
             "duration_ms": duration * 1000 if duration else None,
             # not exposed by YTMusic, the list order carries it
             "added_at": None,
+            # smallest first
+            "cover": thumbnails[-1]["url"] if thumbnails else None,
         }
 
 
@@ -93,23 +96,21 @@ class YTMusicManager:
         return cleaned_songs[::-1]
 
 
-    def search(self, track: Track) -> tuple[Track, str] | None:
+    def search(self, track: Track) -> list[Candidate]:
         """
-        Returns (candidate, feedback token to add it) for the best matching result, None if no result matches
+        Returns the ranked candidates, see rank_candidates
         """
         # search with the original values without annotations, normalize only to compare
         query = f"{search_title(track['title'])} {' '.join(track['artists'])}"
         # the right song is often past the 5th result, all 20 come in the same request
         search_results = self._thread_ytmusic().search(query, filter="songs")
 
-        results = []
-        for result in search_results:
-            # videos cannot be added to the library
-            add_token = (result.get("feedbackTokens") or {}).get("add")
-            if add_token:
-                results.append((self._to_track(result), add_token))
-
-        return best_match(track, results)
+        # results without a token cannot be added to the library
+        results = [
+            (self._to_track(result), (result.get("feedbackTokens") or {}).get("add"))
+            for result in search_results
+        ]
+        return rank_candidates(track, results)
 
 
     def add(self, feedback_tokens):

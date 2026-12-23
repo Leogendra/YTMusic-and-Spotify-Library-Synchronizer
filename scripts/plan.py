@@ -13,7 +13,8 @@ YELLOW = "\033[93m"
 RESET = "\033[0m"
 
 
-# item status: pending -> found | not_found | error, found -> added | error, skipped is set by hand
+# item status: pending -> found | not_found | error, found -> added | error, skipped is set in the review
+# a found item adds candidates[selected]
 
 
 
@@ -67,22 +68,22 @@ def _search(client, track):
     try:
         return client.search(track), None
     except Exception as e:
-        return None, e
+        return [], e
 
 
-def _set_result(item, match, error):
+def _set_result(item, candidates, error):
     """
     Updates the item status and returns the colored result to print
     """
-    for key in ("candidate", "add_ref", "error"):
+    for key in ("candidates", "selected", "reviewed", "error"):
         item.pop(key, None)
 
     if (error is not None):
         item.update(status="error", error=str(error))
         return f"{YELLOW}Error: {error}{RESET}"
-    if match:
-        item["candidate"], item["add_ref"] = match
-        item["status"] = "found"
+    item["candidates"] = candidates
+    if candidates and not candidates[0]["comparison"]["rejected_by"]:
+        item.update(status="found", selected=0)
         return f"{GREEN}Found!{RESET}"
     item["status"] = "not_found"
     return f"{RED}Not found{RESET}"
@@ -111,7 +112,6 @@ def apply_plan(client, path, batch_size=50):
     """
     Adds the found items in plan order (oldest first), the plan is saved after each batch
     """
-    # read back from disk, the file may have been edited during the confirmation prompt
     plan = read_json(path)
     harvest_skipped(plan)
     found = [item for item in plan["items"] if item["status"] == "found"]
@@ -120,7 +120,7 @@ def apply_plan(client, path, batch_size=50):
     for start in range(0, len(found), batch_size):
         batch = found[start:start + batch_size]
         try:
-            client.add([item["add_ref"] for item in batch])
+            client.add([item["candidates"][item["selected"]]["add_ref"] for item in batch])
         except Exception as e:
             print(f"{RED}Error while adding to {plan['target']}: {e}{RESET}")
             for item in batch:

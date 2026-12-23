@@ -10,6 +10,7 @@ VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|live)\b")
 TITLE_THRESHOLD = 90
 ARTISTS_THRESHOLD = 90
 DURATION_TOLERANCE_MS = 3000
+CANDIDATES_KEPT = 5
 
 
 class Track(TypedDict):
@@ -19,12 +20,27 @@ class Track(TypedDict):
     album: str | None
     duration_ms: int | None
     added_at: str | None  # Spotify only
+    cover: str | None  # image URL
 
 
 class NormalizedTrack(NamedTuple):
     title: str
     artists: tuple[str, ...]
     duration_ms: int | None
+
+
+class Comparison(TypedDict):
+    title_score: float
+    artists_score: float
+    duration_diff_ms: int | None
+    rejected_by: list[str]  # duration, version, number, title, artists, not_addable
+
+
+class Candidate(TypedDict):
+    track: Track
+    add_ref: str | None  # Spotify id or YTMusic feedback token, None if it cannot be added
+    album_score: float
+    comparison: Comparison
 
 
 
@@ -91,49 +107,69 @@ def close_durations(duration_a, duration_b):
     return abs(duration_a - duration_b) <= DURATION_TOLERANCE_MS
 
 
-def same_track(track_a: NormalizedTrack, track_b: NormalizedTrack) -> bool:
+def compare_tracks(track_a: NormalizedTrack, track_b: NormalizedTrack) -> Comparison:
     """
     Single matching criterion shared by the diff and the search, inputs come from normalize_track
     """
+    exact = (track_a.title, track_a.artists) == (track_b.title, track_b.artists)
+    title_score = artists_score = 100.0
+    rejected_by = []
+
     # the duration only vetoes, same artist and close duration is still often another song
     if not close_durations(track_a.duration_ms, track_b.duration_ms):
-        return False
-    if (track_a.title, track_a.artists) == (track_b.title, track_b.artists):
-        return True
+        rejected_by.append("duration")
 
-    # a remix or a live is a different track, so is "part 1" against "part 2"
-    if set(VERSION_KEYWORDS.findall(track_a.title)) != set(VERSION_KEYWORDS.findall(track_b.title)):
-        return False
-    if set(re.findall(r"\d+", track_a.title)) != set(re.findall(r"\d+", track_b.title)):
-        return False
+    if not exact:
+        # a remix or a live is a different track, so is "part 1" against "part 2"
+        if set(VERSION_KEYWORDS.findall(track_a.title)) != set(VERSION_KEYWORDS.findall(track_b.title)):
+            rejected_by.append("version")
+        if set(re.findall(r"\d+", track_a.title)) != set(re.findall(r"\d+", track_b.title)):
+            rejected_by.append("number")
 
-    title_score = fuzz.token_sort_ratio(track_a.title, track_b.title, processor=default_process)
-    # token_set_ratio tolerates featured artists missing on one side
-    artists_score = fuzz.token_set_ratio(" ".join(track_a.artists), " ".join(track_b.artists), processor=default_process)
-    return (title_score >= TITLE_THRESHOLD) and (artists_score >= ARTISTS_THRESHOLD)
+        title_score = fuzz.token_sort_ratio(track_a.title, track_b.title, processor=default_process)
+        # token_set_ratio tolerates featured artists missing on one side
+        artists_score = fuzz.token_set_ratio(" ".join(track_a.artists), " ".join(track_b.artists), processor=default_process)
+        if (title_score < TITLE_THRESHOLD):
+            rejected_by.append("title")
+        if (artists_score < ARTISTS_THRESHOLD):
+            rejected_by.append("artists")
+
+    known_durations = (track_a.duration_ms is not None) and (track_b.duration_ms is not None)
+    return {
+        "title_score": round(title_score, 1),
+        "artists_score": round(artists_score, 1),
+        "duration_diff_ms": track_b.duration_ms - track_a.duration_ms if known_durations else None,
+        "rejected_by": rejected_by,
+    }
 
 
-def best_match(track: Track, results: list[tuple[Track, str]]) -> tuple[Track, str] | None:
+def same_track(track_a: NormalizedTrack, track_b: NormalizedTrack) -> bool:
+    return not compare_tracks(track_a, track_b)["rejected_by"]
+
+
+def rank_candidates(track: Track, results: list[tuple[Track, str | None]]) -> list[Candidate]:
     """
-    Returns the (candidate, add_ref) pair closest to the track among those same_track accepts, None if none
+    Returns the closest results, the accepted ones first, then the rejected ones with the reasons in rejected_by
     """
     normalized = normalize_track(track)
     album = track.get("album") or ""
-    best, best_score = None, None
+    candidates = []
 
-    for candidate, add_ref in results:
-        normalized_candidate = normalize_track(candidate)
-        if not same_track(normalized, normalized_candidate):
-            continue
+    for result, add_ref in results:
+        comparison = compare_tracks(normalized, normalize_track(result))
+        if (add_ref is None):
+            comparison["rejected_by"].append("not_addable")
+        album_score = round(fuzz.ratio(album, result.get("album") or "", processor=default_process), 1)
+        candidates.append({"track": result, "add_ref": add_ref, "album_score": album_score, "comparison": comparison})
+
+    def closeness(candidate):
+        comparison = candidate["comparison"]
         # closest title first, the album breaks ties between a single and its album release
-        score = (
-            fuzz.token_sort_ratio(normalized.title, normalized_candidate.title, processor=default_process),
-            fuzz.ratio(album, candidate.get("album") or "", processor=default_process),
-        )
-        if (best_score is None) or (score > best_score):
-            best, best_score = (candidate, add_ref), score
+        if not comparison["rejected_by"]:
+            return (0, comparison["title_score"], candidate["album_score"])
+        return (-len(comparison["rejected_by"]), comparison["title_score"] + comparison["artists_score"], candidate["album_score"])
 
-    return best
+    return sorted(candidates, key=closeness, reverse=True)[:CANDIDATES_KEPT]
 
 
 def add_duration(durations_by_key, track):

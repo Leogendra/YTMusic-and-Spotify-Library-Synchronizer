@@ -1,5 +1,6 @@
 from scripts.utils import create_folder, write_json, read_json, now_iso, find_missing
 from scripts.plan import plan_path, create_plan, resolve_plan, apply_plan
+from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
 from collections import Counter
@@ -92,7 +93,8 @@ if __name__ == "__main__":
 
         counts = Counter(item["status"] for item in plan["items"])
         print(f"\n{target}: " + ", ".join(f"{count} {status}" for status, count in counts.items()))
-        print(f"Review {UNDERLINED}{plan_path(target)}{RESET}, set an item status to \"skipped\" to leave it out.")
 
-        if counts["found"] and (input(f"Press enter to add the found songs to {target}: ") == ""):
+        if review_plan(plan, plan_path(target)):
             apply_plan(clients[target], plan_path(target))
+        else:
+            print(f"Nothing added to {target}, your choices are saved in {UNDERLINED}{plan_path(target)}{RESET}.")

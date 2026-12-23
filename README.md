@@ -54,18 +54,29 @@ This project is based on the [ytmusicapi](https://ytmusicapi.readthedocs.io/) an
         - **1**: Retrieve songs from Spotify/YTMusic likes/library.
         - **2**: Resume the `data/plan_to_spotify.json`/`data/plan_to_ytmusic.json` plans from the last run.
   
-    - Missing songs are searched on the target platform by title and artist, and the result is saved in a plan before anything is added. You are then asked to confirm. Press `enter` to add the found songs, oldest first, or anything else to cancel. You can edit the plan before confirming, or before resuming it with option **2**: set the `status` of an item to `"skipped"` to leave it out.
+    - Missing songs are searched on the target platform by title and artist, and the result is saved in a plan before anything is added. A review page then opens in your browser, see below.
+
+1. **Review the matches:** the page runs on your computer only, and the script waits for it. Its link is also printed in the terminal.
+    - Songs are sorted in tabs:
+        - **To check**: matches accepted without being identical, then results refused by a single criterion. Start here.
+        - **Not found**: no close result. The best refused ones are still listed.
+        - **Sure**: same title and artists, durations within 1 second.
+        - **Not searched**: the search failed. Resume the plan to search again.
+    - Each pair shows the title, artists, duration and album comparison. The criteria that refused it are in red, and the words that differ are highlighted.
+    - Accepted matches are added unless you change them, even if you did not review them.
+    - Shortcuts: `A` add this one, `R` none of them, `S` never propose this song, `U` undo, `1` to `5` view another result, `O` / `P` listen to the source / the result, up and down arrows to move.
+    - **Add N songs** adds them, oldest first. **Close without adding** adds nothing. Every choice is saved as you go, so option **2** resumes where you left off.
 
 1. **Generated files:**
     - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration and (Spotify only) added date.
     - `data/plan_to_*.json`: Songs missing from each platform, oldest first. Each item has a `status`:
         - `pending`: not searched yet (the run was interrupted).
-        - `found`: a matching `candidate` was found, it will be added.
-        - `not_found`: no search result matched.
+        - `found`: the result number `selected` (from 0) of `candidates` will be added.
+        - `not_found`: no search result matched, or you refused them all.
         - `error`: the search or the add failed, see `error`. It is searched again when the plan is resumed.
-        - `skipped`: set by hand, never added.
+        - `skipped`: set with "Never propose this song", never added.
         - `added`: done, never added again.
-    - `data/skipped.json`: Songs you set to `"skipped"`, by source platform and source song id, with title and artists. They are collected when a new plan replaces the old one (option **1**) and when the found songs are added. They are left out of every new plan from that platform, whatever the target. Entries are only added: to un-skip a song, delete its entry from this file. Setting it back to another status in a plan does not remove it.
+    - `data/skipped.json`: Songs you chose to never propose, by source platform and source song id, with title and artists. They are collected when a new plan replaces the old one (option **1**) and when the found songs are added. They are left out of every new plan from that platform, whatever the target. Entries are only added: to un-skip a song, delete its entry from this file. Setting it back to another status in a plan does not remove it.
 
 ---
 

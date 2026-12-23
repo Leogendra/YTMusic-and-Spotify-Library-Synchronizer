@@ -1,4 +1,4 @@
-from scripts.utils import Track, search_title, best_match
+from scripts.utils import Track, Candidate, search_title, rank_candidates
 import urllib.parse
 import requests
 import base64
@@ -274,6 +274,7 @@ class SpotifyManager:
 
 
     def _to_track(self, track: dict, added_at: str | None = None) -> Track:
+        images = track["album"].get("images") or []
         return {
             "id": track["id"],
             "title": track["name"],
@@ -281,6 +282,8 @@ class SpotifyManager:
             "album": track["album"]["name"],
             "duration_ms": track["duration_ms"],
             "added_at": added_at,
+            # largest first, the second one is 300 px wide
+            "cover": images[min(1, len(images) - 1)]["url"] if images else None,
         }
 
 
@@ -315,9 +318,9 @@ class SpotifyManager:
         return liked_songs[::-1]
 
 
-    def search(self, track: Track) -> tuple[Track, str] | None:
+    def search(self, track: Track) -> list[Candidate]:
         """
-        Returns (candidate, id to like) for the best matching result, None if no result matches
+        Returns the ranked candidates, see rank_candidates
         """
         # search with the original values without annotations, normalize only to compare
         query = f"track:{search_title(track['title'])} artist:{track['artists'][0]}"
@@ -331,7 +334,7 @@ class SpotifyManager:
             (self._to_track(result), result["id"])
             for result in response.json().get("tracks", {}).get("items", [])
         ]
-        return best_match(track, results)
+        return rank_candidates(track, results)
 
 
     def add(self, track_ids):
