@@ -188,47 +188,34 @@ class SpotifyManager:
         code_verifier, code_challenge = self._generate_pkce_pair()
         code = self._ask_auth_code(code_challenge)
 
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
-        data = {
+        response = self._request_token({
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": self.redirect_uri,
             "code_verifier": code_verifier,
-        }
-
-        if self.client_secret:
-            auth_str = f"{self.client_id}:{self.client_secret}"
-            b64_auth_str = base64.b64encode(auth_str.encode()).decode()
-            headers["Authorization"] = f"Basic {b64_auth_str}"
-        else:
-            data["client_id"] = self.client_id
-
-        response = requests.post(
-            "https://accounts.spotify.com/api/token", headers=headers, data=data, timeout=REQUEST_TIMEOUT
-        )
-
-        if response.status_code == 200:
-            payload = response.json()
-            self.token = payload["access_token"]
-            token_data = {
-                "access_token": self.token,
-                "refresh_token": payload.get("refresh_token"),
-                "expires_at": time.time() + payload.get("expires_in", 3600) - 60,
-            }
-            self._save_token_file(token_data)
-        else:
+        })
+        if response.status_code != 200:
             raise RuntimeError(
                 f"Error while fetching access token: {response.status_code} {response.text}.\nRun again to get a new link."
             )
 
 
     def _refresh_access_token(self, refresh_token):
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
-        data = {
+        response = self._request_token({
             "grant_type": "refresh_token",
             "refresh_token": refresh_token,
-        }
+        })
+        if response.status_code != 200:
+            print(f"Error while refreshing access token: {response.status_code}")
+            return False
+        return True
 
+
+    def _request_token(self, data):
+        """
+        Sends a grant to the token endpoint, stores the tokens if it is accepted, and returns the response
+        """
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
         if self.client_secret:
             auth_str = f"{self.client_id}:{self.client_secret}"
             b64_auth_str = base64.b64encode(auth_str.encode()).decode()
@@ -243,16 +230,13 @@ class SpotifyManager:
         if response.status_code == 200:
             payload = response.json()
             self.token = payload["access_token"]
-            token_data = {
+            self._save_token_file({
                 "access_token": self.token,
-                "refresh_token": payload.get("refresh_token", refresh_token),
+                # a refresh can omit it, the one just used stays valid
+                "refresh_token": payload.get("refresh_token", data.get("refresh_token")),
                 "expires_at": time.time() + payload.get("expires_in", 3600) - 60,
-            }
-            self._save_token_file(token_data)
-            return True
-
-        print(f"Error while refreshing access token: {response.status_code}")
-        return False
+            })
+        return response
 
 
     def _api_error(self, context, response):
