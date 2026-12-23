@@ -5,6 +5,9 @@ import os
 PLAN_PATH = "data/plan_to_{}.json"
 # {source platform: {source track id: {"title", "artists"}}}, the user deletes an entry to un-skip it
 SKIPPED_PATH = "data/skipped.json"
+# {"spotify id:ytmusic id": {"same": bool, "spotify": track, "ytmusic": track}}, the pairs judged by the user
+MATCHES_PATH = "data/matches.json"
+CANDIDATES_KEPT = 5
 # searches only, the adds stay sequential to keep the oldest first order
 NB_WORKERS = 5
 
@@ -38,6 +41,47 @@ def harvest_skipped(plan):
     if new:
         by_id.update(new)
         write_json(SKIPPED_PATH, skipped)
+
+
+def match_key(pair):
+    # same key in both directions, pair is {platform: track}
+    return f"{pair['spotify']['id']}:{pair['ytmusic']['id']}"
+
+
+def read_matches():
+    return read_json(MATCHES_PATH) if os.path.exists(MATCHES_PATH) else {}
+
+
+def write_matches(matches):
+    write_json(MATCHES_PATH, matches)
+
+
+def matched_tracks(source, target):
+    """
+    Returns the target tracks accepted by the user for each source id
+    """
+    matched = {}
+    for match in read_matches().values():
+        if match["same"]:
+            matched.setdefault(match[source]["id"], []).append(match[target])
+    return matched
+
+
+def _recall_choices(plan, track, candidates, matches):
+    """
+    Applies the earlier choices of the user: accepted results first, refused ones last and never added by default
+    """
+    for candidate in candidates:
+        match = matches.get(match_key({plan["source"]: track, plan["target"]: candidate["track"]}))
+        if (match is None):
+            continue
+        rejected_by = candidate["comparison"]["rejected_by"]
+        if not match["same"]:
+            rejected_by.append("refused")
+        elif (candidate["add_ref"] is not None):
+            rejected_by.clear()
+            candidate["chosen"] = True
+    return sorted(candidates, key=lambda candidate: (not candidate["chosen"], "refused" in candidate["comparison"]["rejected_by"]))
 
 
 def create_plan(source, target, tracks):
@@ -90,13 +134,16 @@ def resolve_plan(plan, client, path):
     Searches the pending and failed items on the target, the plan is saved even if interrupted
     """
     todo = [item for item in plan["items"] if item["status"] in ("pending", "error")]
+    matches = read_matches()
     executor = ThreadPoolExecutor(max_workers=NB_WORKERS)
     try:
         futures = {executor.submit(_search, client, item["source"]): item for item in todo}
         for done, future in enumerate(as_completed(futures), start=1):
             item = futures[future]
-            result = _set_result(item, *future.result())
             track = item["source"]
+            candidates, error = future.result()
+            candidates = _recall_choices(plan, track, candidates, matches)[:CANDIDATES_KEPT]
+            result = _set_result(item, candidates, error)
             print(f"[{plan['target']}] {done}/{len(todo)}: {track['title']} - {', '.join(track['artists'])} {result}", flush=True)
     finally:
         # on Ctrl+C the queued searches are dropped, the running ones end in the background and are not saved

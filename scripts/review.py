@@ -1,4 +1,5 @@
 from scripts.utils import UNDERLINED, RESET, Track, build_track_index, is_track_in_index, normalize_track, write_json
+from scripts.plan import match_key, read_matches, write_matches
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
@@ -12,6 +13,8 @@ PAGE_PATH = Path(__file__).with_name("review.html")
 SURE_DURATION_MS = 1000
 # a rejected candidate is worth a look when a single criterion blocks it and the names are close
 NEAR_SCORE = 70
+# enough to recognize the song in a library later
+MATCH_FIELDS = ("id", "title", "artists", "duration_ms")
 # ignored by the matching, but a match where only one title has them needs a look
 VARIANT_WORDS = re.compile(r"\b(version|mix|edit|extended|acoustic|demo|orchestral|slowed|sped|nightcore|cover|karaoke|reprise)\b")
 
@@ -25,7 +28,8 @@ def variants(track):
 def is_sure(source, candidate):
     comparison = candidate["comparison"]
     duration_diff = comparison["duration_diff_ms"]
-    return (
+    # plans written before the choices were remembered have no "chosen"
+    return candidate.get("chosen", False) or (
         (not comparison["rejected_by"])
         and (min(comparison["title_score"], comparison["artists_score"]) == 100)
         and (duration_diff is not None) and (abs(duration_diff) <= SURE_DURATION_MS)
@@ -35,7 +39,7 @@ def is_sure(source, candidate):
 
 def is_near(comparison):
     return (
-        (len(comparison["rejected_by"]) == 1) and ("not_addable" not in comparison["rejected_by"])
+        (len(comparison["rejected_by"]) == 1) and (comparison["rejected_by"][0] not in ("not_addable", "refused"))
         and (min(comparison["title_score"], comparison["artists_score"]) >= NEAR_SCORE)
     )
 
@@ -70,12 +74,13 @@ def doubt(item):
 
 class Review:
     """
-    Choices made on the page, each one is written to the plan right away
+    Choices made on the page, each one is written to the plan and to the matches file right away
     """
     def __init__(self, plan, path, target_library):
         self.plan = plan
         self.path = path
         self.target_index = None if (target_library is None) else build_track_index(target_library)
+        self.matches = read_matches()
         self.history = []
         self.lock = threading.Lock()
         self.finished = threading.Event()
@@ -99,6 +104,34 @@ class Review:
         return is_track_in_index(normalize_track(track), self.target_index)
 
 
+    def _judge(self, item, status, selected):
+        """
+        Returns the matches entries set by a choice, None removes the entry
+        """
+        entries = {}
+        # skipping a song says nothing about its results
+        for i, candidate in enumerate(item.get("candidates", []) if (status != "skipped") else []):
+            pair = {
+                platform: {field: track[field] for field in MATCH_FIELDS}
+                for platform, track in ((self.plan["source"], item["source"]), (self.plan["target"], candidate["track"]))
+            }
+            # another result than the selected one may be the same song too, it is not refused
+            entries[match_key(pair)] = {"same": i == selected, **pair} if (selected in (None, i)) else None
+        return entries
+
+
+    def _save_matches(self, entries):
+        """
+        Returns the replaced entries, saving them back undoes the change
+        """
+        previous = {key: self.matches.get(key) for key in entries}
+        if (entries != previous):
+            self.matches.update(entries)
+            self.matches = {key: match for key, match in self.matches.items() if (match is not None)}
+            write_matches(self.matches)
+        return previous
+
+
     def to_page(self):
         items = [(index, item) for index, item in enumerate(self.plan["items"]) if (item["status"] != "added")]
         return {
@@ -114,6 +147,7 @@ class Review:
                         {
                             "track": candidate["track"],
                             "album_score": candidate["album_score"],
+                            "chosen": candidate.get("chosen", False),
                             "near": is_near(candidate["comparison"]),
                             "addable": candidate["add_ref"] is not None,
                             "liked": self._is_liked(candidate["track"]),
@@ -144,7 +178,8 @@ class Review:
             selected = None
 
         with self.lock:
-            self.history.append(self._state(index))
+            replaced = self._save_matches(self._judge(items[index], status, selected))
+            self.history.append((self._state(index), replaced))
             items[index].update(status=status, selected=selected, reviewed=True)
             write_json(self.path, self.plan)
             return self._state(index)
@@ -154,7 +189,8 @@ class Review:
         with self.lock:
             if not self.history:
                 return None
-            previous = self.history.pop()
+            previous, replaced = self.history.pop()
+            self._save_matches(replaced)
             index = previous["index"]
             self.plan["items"][index].update({key: value for key, value in previous.items() if (key != "index")})
             write_json(self.path, self.plan)

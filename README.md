@@ -66,12 +66,13 @@ Python 3.10 or newer is required.
     - Songs are sorted in tabs:
         - **To check**: matches accepted without being identical, then results refused by a single criterion. Start here.
         - **Not found**: no close result. The best refused ones are still listed.
-        - **Sure**: same title and artists, durations within 1 second.
+        - **Sure**: same title and artists, durations within 1 second, or a match you accepted in an earlier review.
         - **Not searched**: the search failed. Resume the plan to search again.
     - Each pair shows the title, artists, duration and album comparison. The criteria that refused it are in red, and the words that differ are highlighted. A heart shows on which platform the song is already liked (a song in your YTMusic library counts as liked), hover it for the date on Spotify.
     - Accepted matches are added unless you change them, even if you did not review them.
     - Shortcuts: `A` add this one, `R` none of them, `S` never propose this song, `U` undo, `1` to `5` view another result, `O` / `P` listen to the source / the result, up and down arrows to move.
     - **Add N songs** adds them, oldest first. **Close without adding** adds nothing. Every choice is saved as you go, so option **2** resumes where you left off.
+    - Your choices are also remembered for the next plans, in both directions. **Add this one** means that the two songs are the same: neither is proposed again while both are in your libraries. If you remove one of them, it is proposed again under **Sure**, use **Never propose this song** to stop it. **None of them** refuses all the listed results: they are never added by default again, but stay listed under **Not found**. The song is still searched in each new plan, in case a better result appears.
 
 1. **Generated files:**
     - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration and (Spotify only) added date.
@@ -82,6 +83,7 @@ Python 3.10 or newer is required.
         - `error`: the search or the add failed, see `error`. It is searched again when the plan is resumed.
         - `skipped`: set with "Never propose this song", never added.
         - `added`: done, never added again.
+    - `data/matches.json`: Pairs you accepted (`"same": true`) or refused (`"same": false`) on the review page. To forget a choice, use Undo on the page, make another choice, or delete its entry from this file.
     - `data/skipped.json`: Songs you chose to never propose, by source platform and source song id, with title and artists. They are collected when a new plan replaces the old one (option **1**) and when the found songs are added. They are left out of every new plan from that platform, whatever the target. Entries are only added: to un-skip a song, delete its entry from this file. Setting it back to another status in a plan does not remove it.
 
 ---

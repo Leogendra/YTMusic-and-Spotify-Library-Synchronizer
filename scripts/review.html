@@ -270,8 +270,9 @@ function renderDetail() {
                 criterion("Album (not blocking)", albumsKnown ? `${Math.floor(candidate.album_score)}%` : "Unknown", false)),
             el("p", {
                 className: `verdict ${rejected.length ? "bad" : "ok"}`,
-                textContent: rejected.length
-                    ? `Refused automatically: ${rejected.map(reason => REASONS[reason]).join(", ")}.`
+                textContent: candidate.chosen ? "You accepted it in an earlier review."
+                    : blocks("refused") ? "You refused it in an earlier review."
+                    : rejected.length ? `Refused automatically: ${rejected.map(reason => REASONS[reason]).join(", ")}.`
                     : "Accepted automatically.",
             }));
     }

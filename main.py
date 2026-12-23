@@ -1,5 +1,5 @@
 from scripts.utils import UNDERLINED, RESET, write_json, read_json, now_iso, find_missing
-from scripts.plan import plan_path, create_plan, resolve_plan, apply_plan
+from scripts.plan import plan_path, matched_tracks, create_plan, resolve_plan, apply_plan
 from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
@@ -87,7 +87,8 @@ if __name__ == "__main__":
             save_library(platform, tracks)
 
         for source, target in directions:
-            plans[target] = create_plan(source, target, find_missing(libraries[source], libraries[target]))
+            missing = find_missing(libraries[source], libraries[target], matched_tracks(source, target))
+            plans[target] = create_plan(source, target, missing)
             print(f"Found {len(plans[target]['items'])} songs to add to {target}.")
 
     if (choice == "2"):

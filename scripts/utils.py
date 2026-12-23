@@ -10,7 +10,6 @@ VERSION_KEYWORDS = re.compile(r"\b(remix|instrumental|live)\b")
 TITLE_THRESHOLD = 90
 ARTISTS_THRESHOLD = 90
 DURATION_TOLERANCE_MS = 3000
-CANDIDATES_KEPT = 5
 
 # ANSI codes for the terminal
 RED = "\033[91m"
@@ -40,13 +39,14 @@ class Comparison(TypedDict):
     title_score: float
     artists_score: float
     duration_diff_ms: int | None
-    rejected_by: list[str]  # duration, version, number, title, artists, not_addable
+    rejected_by: list[str]  # duration, version, number, title, artists, not_addable, refused (by the user)
 
 
 class Candidate(TypedDict):
     track: Track
     add_ref: str | None  # Spotify id or YTMusic feedback token, None if it cannot be added
     album_score: float
+    chosen: bool  # accepted by the user in an earlier review
     comparison: Comparison
 
 
@@ -162,7 +162,7 @@ def rank_candidates(track: Track, results: list[tuple[Track, str | None]]) -> li
         if (add_ref is None):
             comparison["rejected_by"].append("not_addable")
         album_score = round(fuzz.ratio(album, result.get("album") or "", processor=default_process), 1)
-        candidates.append({"track": result, "add_ref": add_ref, "album_score": album_score, "comparison": comparison})
+        candidates.append({"track": result, "add_ref": add_ref, "album_score": album_score, "chosen": False, "comparison": comparison})
 
     def closeness(candidate):
         comparison = candidate["comparison"]
@@ -171,7 +171,7 @@ def rank_candidates(track: Track, results: list[tuple[Track, str | None]]) -> li
             return (0, comparison["title_score"], candidate["album_score"])
         return (-len(comparison["rejected_by"]), comparison["title_score"] + comparison["artists_score"], candidate["album_score"])
 
-    return sorted(candidates, key=closeness, reverse=True)[:CANDIDATES_KEPT]
+    return sorted(candidates, key=closeness, reverse=True)
 
 
 def add_duration(durations_by_key, track):
@@ -207,9 +207,10 @@ def is_track_in_index(track, index):
     return any(same_track(track, normalized[i]) for _, _, i in hits)
 
 
-def find_missing(source_tracks: list[Track], target_tracks: list[Track]) -> list[Track]:
+def find_missing(source_tracks: list[Track], target_tracks: list[Track], matched: dict[str, list[Track]]) -> list[Track]:
     """
     Returns the source tracks missing from the target, in source order
+    matched gives the target tracks accepted by the user for a source id, any of them in the target is enough
     """
     missing = []
     seen: dict[tuple[str, tuple[str, ...]], list[int | None]] = {}
@@ -220,7 +221,8 @@ def find_missing(source_tracks: list[Track], target_tracks: list[Track]) -> list
         # "Overcompensate" and "Overcompensate (edit)" share a key, only a close duration is a duplicate
         if not has_exact_match(normalized, seen):
             add_duration(seen, normalized)
-            if not is_track_in_index(normalized, target_index):
+            equivalents = [normalized, *map(normalize_track, matched.get(track["id"], []))]
+            if not any(is_track_in_index(equivalent, target_index) for equivalent in equivalents):
                 missing.append(track)
 
     return missing
