@@ -66,9 +66,13 @@ class Comparison(TypedDict):
     rejected_by: list[str]  # duration, version, number, title, artists, not_addable, refused (by the user)
 
 
+# a track of the target platform with its add_ref: Spotify id or YTMusic feedback token, None if it cannot be added
+SearchResult = tuple[Track, str | None]
+
+
 class Candidate(TypedDict):
     track: Track
-    add_ref: str | None  # Spotify id or YTMusic feedback token, None if it cannot be added
+    add_ref: str | None  # see SearchResult
     album_score: float
     chosen: bool  # accepted by the user in an earlier review
     comparison: Comparison
@@ -216,7 +220,7 @@ def same_track(track_a: NormalizedTrack, track_b: NormalizedTrack) -> bool:
     return not compare_tracks(track_a, track_b)["rejected_by"]
 
 
-def rank_candidates(track: Track, results: list[tuple[Track, str | None]]) -> list[Candidate]:
+def rank_candidates(track: Track, results: list[SearchResult]) -> list[Candidate]:
     """
     Returns the closest results, the accepted ones first, then the rejected ones with the reasons in rejected_by
     """
@@ -239,6 +243,11 @@ def rank_candidates(track: Track, results: list[tuple[Track, str | None]]) -> li
         return (-len(comparison["rejected_by"]), comparison["title_score"] + comparison["artists_score"], candidate["album_score"])
 
     return sorted(candidates, key=closeness, reverse=True)
+
+
+def has_match(candidates: list[Candidate]) -> bool:
+    # the accepted ones come first
+    return bool(candidates) and not candidates[0]["comparison"]["rejected_by"]
 
 
 def is_sure(source, candidate):

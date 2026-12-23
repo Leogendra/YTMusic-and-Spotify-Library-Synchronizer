@@ -1,6 +1,7 @@
-from scripts.utils import CLEAR_LINE, PLATFORM_NAMES, RED, YELLOW, RESET, write_json, read_json, now_iso
+from scripts.utils import CLEAR_LINE, PLATFORM_NAMES, RED, YELLOW, RESET, write_json, read_json, now_iso, rank_candidates, has_match
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 import os
 
 PLAN_PATH = "data/plan_to_{}.json"
@@ -8,6 +9,10 @@ PLAN_PATH = "data/plan_to_{}.json"
 SKIPPED_PATH = "data/skipped.json"
 # {"spotify id:ytmusic id": {"same": bool, "spotify": track, "ytmusic": track}}, the pairs judged by the user
 MATCHES_PATH = "data/matches.json"
+# {target platform: {source track id: {"searched_at", "results"}}}, all the results, so a new plan compares them again
+SEARCHES_PATH = "data/searches.json"
+# a song missing from the target can be released there later, and the lifetime of the YTMusic feedback tokens is unknown
+SEARCHES_KEPT = timedelta(days=7)
 CANDIDATES_KEPT = 5
 # searches only, the adds stay sequential to keep the oldest first order
 NB_WORKERS = 5
@@ -21,7 +26,7 @@ STATUS_LABELS = {
     "added": "added",
     "found": "ready to add",
     "not_found": "not found",
-    "pending": "missing (not searched yet)",
+    "pending": "to search",
     "error": "failed (to search again)",
     "present": "probably there already",
     "skipped": "skipped",
@@ -116,22 +121,59 @@ def _recall_present(plan, matches):
     plan["items"] = kept
 
 
+def read_searches():
+    """
+    Returns the saved searches, without the expired ones
+    """
+    if not os.path.exists(SEARCHES_PATH):
+        return {}
+    oldest = (datetime.now(timezone.utc) - SEARCHES_KEPT).isoformat(timespec="seconds")
+    return {
+        target: {track_id: search for track_id, search in searches.items() if (search["searched_at"] >= oldest)}
+        for target, searches in read_json(SEARCHES_PATH).items()
+    }
+
+
+def clear_searches():
+    write_json(SEARCHES_PATH, {})
+
+
+def _forget_searches(target, items):
+    # a refused add_ref would be proposed again by the next plan
+    searches = read_searches()
+    for item in items:
+        searches.get(target, {}).pop(item["source"]["id"], None)
+    write_json(SEARCHES_PATH, searches)
+
+
+def _recall_searches(plan, searches, matches):
+    """
+    Resolves the pending items already searched, without any request
+    """
+    for item in plan["items"]:
+        search = searches.get(plan["target"], {}).get(item["source"]["id"])
+        if (item["status"] == "pending") and search:
+            _set_result(item, _judge_results(plan, item["source"], search["results"], matches))
+
+
 def create_plan(source, target, missing, doubtful):
     """
-    Leaves out the tracks skipped in a previous review
+    Leaves out the tracks skipped in a previous review, and reuses the saved searches
     """
     skipped = read_skipped().get(source, {})
     items = [{"source": track, "status": "pending"} for track in missing]
     items += [{"source": track, "status": "present", "in_library": True, "candidates": candidates} for track, candidates in doubtful]
     kept = [item for item in items if (item["source"]["id"] not in skipped)]
 
-    return {
+    plan = {
         "source": source,
         "target": target,
         "created_at": now_iso(),
         "left_out": len(items) - len(kept),
         "items": kept,
     }
+    _recall_searches(plan, read_searches(), read_matches())
+    return plan
 
 
 def _search(client, track):
@@ -142,6 +184,10 @@ def _search(client, track):
         return [], e
 
 
+def _judge_results(plan, track, results, matches):
+    return _recall_choices(plan, track, rank_candidates(track, results), matches)[:CANDIDATES_KEPT]
+
+
 def _set_result(item, candidates, error=None):
     for key in ("candidates", "selected", "reviewed", "error", "in_library"):
         item.pop(key, None)
@@ -150,7 +196,7 @@ def _set_result(item, candidates, error=None):
         item.update(status="error", error=str(error))
         return
     item["candidates"] = candidates
-    if candidates and not candidates[0]["comparison"]["rejected_by"]:
+    if has_match(candidates):
         item.update(status="found", selected=0)
     else:
         item["status"] = "not_found"
@@ -158,10 +204,12 @@ def _set_result(item, candidates, error=None):
 
 def resolve_plan(plan, client, path):
     """
-    Searches the pending and failed items on the target, the plan is saved even if interrupted
+    Searches the pending and failed items on the target, the plan and the results are saved even if interrupted
     """
     matches = read_matches()
+    searches = read_searches()
     _recall_present(plan, matches)
+    _recall_searches(plan, searches, matches)
     todo = [item for item in plan["items"] if item["status"] in ("pending", "error")]
     counter = f"{CLEAR_LINE}Searching on {PLATFORM_NAMES[plan['target']]}: "
     executor = ThreadPoolExecutor(max_workers=NB_WORKERS)
@@ -172,10 +220,11 @@ def resolve_plan(plan, client, path):
         for done, future in enumerate(as_completed(futures), start=1):
             item = futures[future]
             track = item["source"]
-            candidates, error = future.result()
-            candidates = _recall_choices(plan, track, candidates, matches)[:CANDIDATES_KEPT]
-            _set_result(item, candidates, error)
-            if (error is not None):
+            results, error = future.result()
+            _set_result(item, _judge_results(plan, track, results, matches), error)
+            if (error is None):
+                searches.setdefault(plan["target"], {})[track["id"]] = {"searched_at": now_iso(), "results": results}
+            else:
                 print(f"{CLEAR_LINE}{YELLOW}{track['title']} - {', '.join(track['artists'])}: {error}{RESET}")
             print(f"{counter}{done}/{len(todo)}", end="", flush=True)
     finally:
@@ -183,6 +232,7 @@ def resolve_plan(plan, client, path):
             print()
         # on Ctrl+C the queued searches are dropped, the running ones end in the background and are not saved
         executor.shutdown(wait=False, cancel_futures=True)
+        write_json(SEARCHES_PATH, searches)
         write_json(path, plan)
 
 
@@ -212,7 +262,8 @@ def apply_plan(client, path):
     plan = read_json(path)
     name = PLATFORM_NAMES[plan["target"]]
     found = [item for item in plan["items"] if item["status"] == "found"]
-    added = failed = 0
+    added = 0
+    failed = []
 
     for start in range(0, len(found), client.ADD_BATCH_SIZE):
         batch = found[start:start + client.ADD_BATCH_SIZE]
@@ -222,17 +273,18 @@ def apply_plan(client, path):
             print(f"{RED}Error while adding to {name}: {e}{RESET}")
             for item in batch:
                 item.update(status="error", error=str(e))
-            failed += len(batch)
+            failed += batch
         else:
             for item, is_added in zip(batch, results):
                 if is_added:
                     item["status"] = "added"
                 else:
                     item.update(status="error", error=f"{name} refused to add this song")
+                    failed.append(item)
             added += sum(results)
-            failed += len(batch) - sum(results)
         write_json(path, plan)
 
     print(f"{added} songs added to {name}.")
     if failed:
-        print(f"{YELLOW}{failed} songs not added, choose the same option again to search them again.{RESET}")
+        _forget_searches(plan["target"], failed)
+        print(f"{YELLOW}{len(failed)} songs not added, choose the same option again to search them again.{RESET}")

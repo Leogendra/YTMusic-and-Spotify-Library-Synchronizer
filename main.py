@@ -1,5 +1,5 @@
 from scripts.utils import PLATFORM_NAMES, RED, YELLOW, RESET, write_json, read_json, now_iso, find_missing
-from scripts.plan import plan_path, judged_tracks, create_plan, resolve_plan, recall_choices, describe_plan, apply_plan
+from scripts.plan import plan_path, judged_tracks, create_plan, resolve_plan, recall_choices, clear_searches, describe_plan, apply_plan
 from scripts.review import review_plan
 from scripts.spotify_utils import SpotifyManager
 from scripts.ytmusic_utils import YTMusicManager
@@ -90,7 +90,8 @@ def print_menu(libraries, plans):
         print(f"{number}. {direction_name(plan)}   {describe_plan(plan)}")
     print("3. Both")
     print("4. Fetch the libraries again")
-    print("5. Quit")
+    print("5. Search all songs again")
+    print("6. Quit")
 
 
 def synchronize(plans, clients, libraries):
@@ -134,12 +135,15 @@ def main():
             synchronize([plans[int(choice) - 1]], clients, libraries)
         elif (choice == "3"):
             synchronize(plans, clients, libraries)
-        elif (choice == "4"):
+        elif (choice in ("4", "5")):
             try:
+                # also for 5: the songs added since the last fetch would be searched and added twice
                 libraries = fetch_libraries(clients)
+                if (choice == "5"):
+                    clear_searches()
             except Exception as e:
                 print(f"{RED}{e}{RESET}\nThe previous libraries are kept.")
-        elif (choice == "5"):
+        elif (choice == "6"):
             break
         else:
             print("Invalid choice.")

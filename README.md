@@ -54,14 +54,21 @@ Python 3.10 or newer is required.
     ```
     Spotify: 727 songs   YTMusic: 796 songs   (fetched 2h ago)
 
-    1. Spotify -> YTMusic   150 ready to add, 70 not found
-    2. YTMusic -> Spotify   294 missing (not searched yet), 11 probably there already
+    1. Spotify -> YTMusic   140 ready to add, 24 not found, 4 to search
+    2. YTMusic -> Spotify   295 to search, 12 probably there already
     3. Both
     4. Fetch the libraries again
-    5. Quit
+    5. Search all songs again
+    6. Quit
     ```
+    - The counts are the songs missing from the target library:
+        - **to search**: missing, but not searched on the target platform yet.
+        - **ready to add**: searched, and a match was found.
+        - **not found**: searched, but no result matched.
+        - **probably there already**: a close song is in the target library, tell on the review page if it is the same.
     - **1** and **2** search the missing songs of one direction, or resume where you left off. **3** searches both directions first, then opens one review after the other.
-    - The libraries are kept in `data/` and only fetched again with **4**. Use it when you liked or removed songs since the displayed date. It starts new plans, so the songs are searched again, but your review choices are remembered.
+    - The libraries are kept in `data/` and only fetched again with **4**. Use it when you liked or removed songs since the displayed date. Your review choices are remembered, and the search results are kept for 7 days, so only the new songs are searched.
+    - **5** fetches the libraries too, then forgets the search results: every song is searched again the next time you choose a direction.
 
     - Missing songs are searched on the target platform by title and artist (then in their album on YTMusic, whose song search leaves out many songs that have an official video), and the result is saved in a plan before anything is added. A review page then opens in your browser, see below.
 
@@ -76,7 +83,7 @@ Python 3.10 or newer is required.
     - Shortcuts: `A` add this one, `R` none of them, `S` never propose this song, `U` undo, `1` to `5` view another result, `O` / `P` listen to the source / the result, up and down arrows to move.
     - For a song already in both libraries, `A` means **Same song** and `R` means **Different songs**. Nothing is added right away: a different song is searched the next time you choose this direction in the menu.
     - **Add N songs** adds them, oldest first. **Close without adding** adds nothing. Every choice is saved as you go: choose the same direction again to resume where you left off.
-    - Your choices are also remembered for the next plans, in both directions. **Add this one** means that the two songs are the same: neither is proposed again while both are in your libraries. If you remove one of them, it is proposed again under **Sure**, use **Never propose this song** to stop it. **None of them** refuses all the listed results: they are never added by default again, but stay listed under **Not found**. The song is still searched in each new plan, in case a better result appears.
+    - Your choices are also remembered for the next plans, in both directions. **Add this one** means that the two songs are the same: neither is proposed again while both are in your libraries. If you remove one of them, it is proposed again under **Sure**, use **Never propose this song** to stop it. **None of them** refuses all the listed results: they are never added by default again, but stay listed under **Not found**. The song is searched again in the plans made more than 7 days later, in case a better result appears.
 
 1. **Generated files:**
     - `data/library_*.json`: Liked songs on Spotify / library songs on YTMusic, oldest first, with id, album, duration and (Spotify only) added date.
@@ -89,6 +96,7 @@ Python 3.10 or newer is required.
         - `skipped`: set with "Never propose this song", never added.
         - `added`: done, never added again.
     - `data/matches.json`: Pairs you accepted (`"same": true`) or refused (`"same": false`) on the review page. To forget a choice, use Undo on the page, make another choice, or delete its entry from this file.
+    - `data/searches.json`: Search results of the last 7 days, by target platform and source song id. The script manages it, use **5** in the menu to clear it.
     - `data/skipped.json`: Songs you chose to never propose, by source platform and source song id, with title and artists. They are left out of every new plan from that platform, whatever the target. To propose a song again, use Undo or make another choice on the page, or delete its entry from this file, then fetch the libraries again (**4**).
 
 ---

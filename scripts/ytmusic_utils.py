@@ -1,4 +1,4 @@
-from scripts.utils import Track, Candidate, search_title, rank_candidates
+from scripts.utils import Track, SearchResult, search_title, rank_candidates, has_match
 from ytmusicapi import YTMusic, setup
 import threading
 import requests
@@ -112,10 +112,7 @@ class YTMusicManager:
         return cleaned_songs[::-1]
 
 
-    def search(self, track: Track) -> list[Candidate]:
-        """
-        Returns the ranked candidates, see rank_candidates
-        """
+    def search(self, track: Track) -> list[SearchResult]:
         # search with the original values without annotations, normalize only to compare
         query = f"{search_title(track['title'])} {' '.join(track['artists'])}"
         # the right song is often past the 5th result, all 20 come in the same request
@@ -126,21 +123,16 @@ class YTMusicManager:
             (self._to_track(result), (result.get("feedbackTokens") or {}).get("add"))
             for result in search_results
         ]
-        candidates = rank_candidates(track, results)
-        if candidates and not candidates[0]["comparison"]["rejected_by"]:
-            return candidates
-        return self._search_albums(track, results)
+        # the songs filter leaves out many songs that have an official video, their album still lists them
+        if not has_match(rank_candidates(track, results)) and track.get("album") and track["artists"]:
+            self._add_album_results(track, results)
+        return results
 
 
-    def _search_albums(self, track: Track, results: list[tuple[Track, str | None]]) -> list[Candidate]:
+    def _add_album_results(self, track: Track, results: list[SearchResult]):
         """
         Completes the song results with the tracks of the closest albums, stops at the first accepted track
         """
-        # the songs filter leaves out many songs that have an official video, their album still lists them
-        candidates = rank_candidates(track, results)
-        if not (track.get("album") and track["artists"]):
-            return candidates
-
         ytmusic = self._thread_ytmusic()
         known_ids = {result["id"] for result, _ in results}
         albums = ytmusic.search(f"{track['album']} {track['artists'][0]}", filter="albums")
@@ -157,10 +149,8 @@ class YTMusicManager:
                     # an album page gives the album as a string and no cover on its tracks
                     song = {**song, "album": {"name": album["title"]}, "thumbnails": album.get("thumbnails")}
                     results.append((self._to_track(song), (song.get("feedbackTokens") or {}).get("add")))
-            candidates = rank_candidates(track, results)
-            if candidates and not candidates[0]["comparison"]["rejected_by"]:
+            if has_match(rank_candidates(track, results)):
                 break
-        return candidates
 
 
     def add(self, feedback_tokens) -> list[bool]:

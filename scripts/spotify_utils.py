@@ -1,4 +1,4 @@
-from scripts.utils import CLEAR_LINE, YELLOW, RESET, Track, Candidate, search_title, rank_candidates
+from scripts.utils import CLEAR_LINE, YELLOW, RESET, Track, SearchResult, search_title
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.parse
 import requests
@@ -378,10 +378,7 @@ class SpotifyManager:
         return liked_songs[::-1]
 
 
-    def search(self, track: Track) -> list[Candidate]:
-        """
-        Returns the ranked candidates, see rank_candidates
-        """
+    def search(self, track: Track) -> list[SearchResult]:
         # search with the original values without annotations, normalize only to compare
         query = f"track:{search_title(track['title'])}"
         # YTMusic can return a song without artist
@@ -393,11 +390,10 @@ class SpotifyManager:
         if (response.status_code != 200):
             raise self._api_error("Error while searching on Spotify", response)
 
-        results = [
+        return [
             (self._to_track(result), result["id"])
             for result in response.json().get("tracks", {}).get("items", [])
         ]
-        return rank_candidates(track, results)
 
 
     def add(self, track_ids) -> list[bool]:
