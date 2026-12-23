@@ -56,7 +56,7 @@ if __name__ == "__main__":
     choice = input("Enter your choice: ")
     if (choice not in ["1", "2", "3"]):
         print("Invalid choice.")
-        exit(0)
+        exit(1)
 
     print()
     if (choice in ["1", "3"]):
@@ -72,7 +72,7 @@ if __name__ == "__main__":
     choice = input("Enter your choice: ")
     if (choice not in ["1", "2"]):
         print("Invalid choice.")
-        exit(0)
+        exit(1)
 
     print()
     plans = {}
