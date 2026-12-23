@@ -400,7 +400,10 @@ class SpotifyManager:
         return rank_candidates(track, results)
 
 
-    def add(self, track_ids):
+    def add(self, track_ids) -> list[bool]:
+        """
+        Returns whether each song was added, in the same order
+        """
         # PUT /me/tracks is removed for development mode apps
         uris = ",".join(f"spotify:track:{track_id}" for track_id in track_ids)
         response = self._request("PUT", "https://api.spotify.com/v1/me/library", params={"uris": uris})
@@ -408,3 +411,5 @@ class SpotifyManager:
             raise self._api_error("Error while liking songs on Spotify", response)
         # like dates are precise to the second, two batches must not share one or their order is lost
         time.sleep(1.1)
+        # Spotify accepts or refuses the whole batch
+        return [True] * len(track_ids)

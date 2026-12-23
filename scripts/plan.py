@@ -177,20 +177,27 @@ def apply_plan(client, path):
     """
     plan = read_json(path)
     found = [item for item in plan["items"] if item["status"] == "found"]
-    added = 0
+    added = failed = 0
 
     for start in range(0, len(found), client.ADD_BATCH_SIZE):
         batch = found[start:start + client.ADD_BATCH_SIZE]
         try:
-            client.add([item["candidates"][item["selected"]]["add_ref"] for item in batch])
+            results = client.add([item["candidates"][item["selected"]]["add_ref"] for item in batch])
         except Exception as e:
             print(f"{RED}Error while adding to {plan['target']}: {e}{RESET}")
             for item in batch:
                 item.update(status="error", error=str(e))
+            failed += len(batch)
         else:
-            for item in batch:
-                item["status"] = "added"
-            added += len(batch)
+            for item, is_added in zip(batch, results):
+                if is_added:
+                    item["status"] = "added"
+                else:
+                    item.update(status="error", error=f"{plan['target']} refused to add this song")
+            added += sum(results)
+            failed += len(batch) - sum(results)
         write_json(path, plan)
 
     print(f"{added} songs added to {plan['target']}.")
+    if failed:
+        print(f"{YELLOW}{failed} songs not added, resume the plan to search them again.{RESET}")

@@ -163,5 +163,13 @@ class YTMusicManager:
         return candidates
 
 
-    def add(self, feedback_tokens):
-        self.ytmusic.edit_song_library_status(feedbackTokens=feedback_tokens)
+    def add(self, feedback_tokens) -> list[bool]:
+        """
+        Returns whether each song was added, in the same order
+        """
+        response = self.ytmusic.edit_song_library_status(feedbackTokens=feedback_tokens)
+        # a refused token does not raise, there is one answer per token
+        answers = response.get("feedbackResponses", [])
+        if (len(answers) != len(feedback_tokens)):
+            raise RuntimeError(f"YTMusic answered for {len(answers)} songs out of {len(feedback_tokens)}, some may be added")
+        return [answer.get("isProcessed", False) for answer in answers]
